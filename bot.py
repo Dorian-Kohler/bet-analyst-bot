@@ -39,6 +39,7 @@ FOOTBALL_BASE = "https://v3.football.api-sports.io"
 # Speicher-Cache (10 Minuten, Status wird bei jedem Aufruf zusätzlich live gegen die Uhrzeit geprüft)
 API_CACHE = {}
 CACHE_TTL_SECONDS = 600
+LAST_API_ERROR = ""
 
 # Zuordnung wichtiger Sporttip-Ligen für exakte Quoten-Abfragen
 LEAGUE_TO_ODDS_KEY = {
@@ -368,7 +369,6 @@ def is_upcoming_match(fixture_item: dict, buffer_seconds: int = 120) -> bool:
     if ts <= now_ts + buffer_seconds:
         return False
 
-    # Zusätzliche Sicherheit: Datum in Schweizer Zeitzone darf niemals vor heute liegen
     match_date_ch = datetime.fromtimestamp(ts, tz=SWISS_TZ).date()
     today_date_ch = datetime.now(SWISS_TZ).date()
     if match_date_ch < today_date_ch:
@@ -529,7 +529,8 @@ def is_mens_senior_match(league_name: str, home_team: str = "", away_team: str =
 
 
 def cached_get(url: str, headers: dict = None, params: dict = None):
-    """Führt GET-Requests mit 10-Minuten-Cache und Auto-Retry bei Verbindungsabbruch aus."""
+    """Führt GET-Requests mit 10-Minuten-Cache aus, ohne API-Fehler zu cachen."""
+    global LAST_API_ERROR
     param_key = tuple(sorted((params or {}).items()))
     cache_key = (url, param_key)
     now = time.time()
@@ -547,16 +548,24 @@ def cached_get(url: str, headers: dict = None, params: dict = None):
         try:
             response = requests.get(url, headers=req_headers, params=params, timeout=15)
             data = response.json()
-            API_CACHE[cache_key] = (now, data)
+
+            if isinstance(data, dict) and data.get("errors"):
+                LAST_API_ERROR = str(data["errors"])
+                print("API-Hinweis:", LAST_API_ERROR)
+                return data
+
+            LAST_API_ERROR = ""
+            if isinstance(data, list) or (isinstance(data, dict) and data.get("response")):
+                API_CACHE[cache_key] = (now, data)
             return data
         except (requests.exceptions.ConnectionError, requests.exceptions.Timeout) as e:
             if attempt < 2:
                 time.sleep(1.5)
                 continue
-            print(f"Netzwerk-Hinweis bei {url}: {e}")
+            LAST_API_ERROR = f"Netzwerk-Timeout: {e}"
             return {}
         except Exception as e:
-            print(f"API-Fehler bei {url}: {e}")
+            LAST_API_ERROR = f"API-Fehler: {e}"
             return {}
 
 
@@ -600,9 +609,7 @@ def get_fixtures_by_date(date_str: str):
         headers=FOOTBALL_HEADERS,
         params={"date": date_str, "timezone": "Europe/Zurich"}
     )
-    if res.get("errors"):
-        print("API-Football Hinweis:", res["errors"])
-    return res.get("response", [])
+    return res.get("response", []) if isinstance(res, dict) else []
 
 
 def fetch_today_matches(filter_query: str = None) -> list[str]:
@@ -613,7 +620,6 @@ def fetch_today_matches(filter_query: str = None) -> list[str]:
 
     grouped = {}
     for item in fixtures:
-        # STRIKT: Nur Spiele, die heute noch NICHT begonnen haben (keine Spiele von letzter Nacht/FT/LIVE)
         if not is_upcoming_match(item):
             continue
 
@@ -721,11 +727,13 @@ def find_fixture_for_team(team_query: str):
             headers=FOOTBALL_HEADERS,
             params={"search": q_try}
         )
-        teams = team_res.get("response", [])
+        teams = team_res.get("response", []) if isinstance(team_res, dict) else []
         if teams:
             break
 
     if not teams:
+        if LAST_API_ERROR:
+            return None, f"⚠️ **API-Football Meldung:** `{LAST_API_ERROR}`\n*(Nutze `!limit` für deinen aktuellen Verbrauch.)*"
         return None, f"Kein Team gefunden für **{team_query}**."
 
     current_year = datetime.now().year
@@ -743,8 +751,9 @@ def find_fixture_for_team(team_query: str):
                 headers=FOOTBALL_HEADERS,
                 params={"team": team_id, "season": season, "status": "NS", "timezone": "Europe/Zurich"}
             )
+            resp_list = fix_res.get("response", []) if isinstance(fix_res, dict) else []
             upcoming = [
-                f for f in fix_res.get("response", [])
+                f for f in resp_list
                 if is_upcoming_match(f)
                 and is_mens_senior_match(
                     f["league"]["name"],
@@ -756,6 +765,8 @@ def find_fixture_for_team(team_query: str):
                 upcoming.sort(key=lambda x: x["fixture"]["timestamp"])
                 return upcoming[0], None
 
+    if LAST_API_ERROR:
+        return None, f"⚠️ **API-Football Meldung:** `{LAST_API_ERROR}`\n*(Nutze `!limit` für deinen aktuellen Verbrauch.)*"
     return None, f"Kein bevorstehendes Männer-Spiel für **{to_german_team_name(teams[0]['team']['name'])}** gefunden."
 
 
@@ -793,6 +804,8 @@ def _fetch_players_for_season(team_id: int, season: int) -> list:
             headers=FOOTBALL_HEADERS,
             params={"team": team_id, "season": season, "page": page}
         )
+        if not isinstance(res, dict):
+            break
         items.extend(res.get("response", []))
         paging = res.get("paging", {})
         if page >= (paging.get("total") or 1):
@@ -956,7 +969,7 @@ def get_player_goal_and_assist_profiles(team_id: int, season: int, injured_names
             headers=FOOTBALL_HEADERS,
             params={"team": team_id}
         )
-        squad_list = squad_res.get("response", [])
+        squad_list = squad_res.get("response", []) if isinstance(squad_res, dict) else []
         squad_players = squad_list[0].get("players", []) if squad_list else []
 
         pos_order = {"Attacker": 0, "Midfielder": 1, "Defender": 2, "Goalkeeper": 3}
@@ -1037,7 +1050,6 @@ def fetch_match_data(team_query: str):
     if error:
         return None, error
 
-    # Doppelter Schutz: Niemals bereits gestartete oder beendete Spiele analysieren
     if not is_upcoming_match(fixture):
         return None, f"Für **{team_query}** steht aktuell kein bevorstehendes Spiel an (das letzte Spiel läuft bereits oder ist beendet)."
 
@@ -1061,7 +1073,7 @@ def fetch_match_data(team_query: str):
         headers=FOOTBALL_HEADERS,
         params={"fixture": fixture_id}
     )
-    pred_list = pred_res.get("response", [])
+    pred_list = pred_res.get("response", []) if isinstance(pred_res, dict) else []
     pred_data = pred_list[0] if pred_list else {}
 
     teams_node = pred_data.get("teams", {})
@@ -1084,7 +1096,8 @@ def fetch_match_data(team_query: str):
     )
     injuries = []
     injured_names = set()
-    for i in inj_res.get("response", [])[:10]:
+    inj_list = inj_res.get("response", []) if isinstance(inj_res, dict) else []
+    for i in inj_list[:10]:
         p_name = i["player"]["name"]
         injured_names.add(p_name.lower())
         t_de = to_german_team_name(i["team"]["name"])
@@ -1273,7 +1286,6 @@ def _collect_kombi_fixtures(days_to_check: list[int], search_term: str, time_fil
         if f_id in seen_fixture_ids:
             continue
 
-        # STRIKT: Niemals bereits gespielte oder laufende Spiele zulassen!
         if not is_upcoming_match(item):
             continue
 
@@ -1310,15 +1322,15 @@ def _collect_kombi_fixtures(days_to_check: list[int], search_term: str, time_fil
 def build_kombi_ticket(count: int, league_filter: str = None, goals_only: bool = False, time_filter: dict = None) -> tuple[str, int]:
     search_term = normalize_filter_term(league_filter)
 
-    # Zuerst heute prüfen (bei Wettbewerbs-Filter heute & morgen)
     initial_days = [0, 1] if search_term else [0]
     matching_games, active_sport_keys = _collect_kombi_fixtures(initial_days, search_term, time_filter)
 
-    # Falls für heute zu wenig bevorstehende Spiele übrig sind (z.B. 12 Uhr ist heute schon vorbei) -> nächste 2 Tage prüfen
     if len(matching_games) < count:
         matching_games, active_sport_keys = _collect_kombi_fixtures([0, 1, 2], search_term, time_filter)
 
     if not matching_games:
+        if LAST_API_ERROR:
+            return f"⚠️ **API-Football Meldung:** `{LAST_API_ERROR}`\n*(Nutze `!limit` für deinen aktuellen Verbrauch.)*", 0
         filter_parts = []
         if time_filter:
             filter_parts.append(f"**{time_filter['label']}**")
@@ -1337,7 +1349,6 @@ def build_kombi_ticket(count: int, league_filter: str = None, goals_only: bool =
     candidates_without_odds = []
 
     for item in matching_games:
-        # Nochmals sicherstellen, dass das Spiel wirklich noch nicht begonnen hat
         if not is_upcoming_match(item):
             continue
 
@@ -1440,7 +1451,7 @@ def build_kombi_ticket(count: int, league_filter: str = None, goals_only: bool =
             headers=FOOTBALL_HEADERS,
             params={"fixture": c["fixture_id"]}
         )
-        p_list = pred_res.get("response", [])
+        p_list = pred_res.get("response", []) if isinstance(pred_res, dict) else []
         p_obj = p_list[0] if p_list else {}
         advice = p_obj.get("predictions", {}).get("advice", "Keine")
         uo_advice = p_obj.get("predictions", {}).get("under_over", "k.A.")
@@ -1698,9 +1709,10 @@ async def hilfe(ctx):
         inline=False
     )
     embed.add_field(
-        name="📖 5. Sporttip-Wettarten-Lexikon & Test",
+        name="📖 5. Sporttip-Wettarten-Lexikon & Status",
         value=(
             "• **`!begriffe`** (oder `!wettarten`) → Erklärt alle deutschen Sporttip-Märkte (2up, 2-Weg, Doppelte Chance, Kombi-Märkte, Handicap usw.).\n"
+            "• **`!limit`** → Zeigt dein verbleibendes API-Tageskontingent an.\n"
             "• **`!ping`** → Prüft, ob der Bot online ist.\n"
             "• **`!hilfe`** → Zeigt jederzeit diese Übersicht."
         ),
@@ -1762,6 +1774,34 @@ async def begriffe(ctx):
     await ctx.send(embed=embed)
 
 
+@bot.command(name="limit", aliases=["status", "quota"])
+async def limit(ctx):
+    def check_quota():
+        try:
+            res = requests.get(
+                f"{FOOTBALL_BASE}/status",
+                headers=FOOTBALL_HEADERS,
+                timeout=10
+            ).json()
+            if res.get("errors"):
+                return f"❌ **API-Football Fehler:** `{res['errors']}`"
+            resp = res.get("response", {})
+            if isinstance(resp, list) and resp:
+                resp = resp[0]
+            reqs = resp.get("requests", {}) if isinstance(resp, dict) else {}
+            sub = resp.get("subscription", {}) if isinstance(resp, dict) else {}
+            return (
+                f"📊 **API-Football Kontingent ({sub.get('plan', 'Free')} Plan)**\n"
+                f"• Verbraucht heute: **{reqs.get('current', '?')} / {reqs.get('limit_day', '?')} Anfragen**\n"
+                f"• Account aktiv: **{'Ja' if sub.get('active') else 'Nein'}**"
+            )
+        except Exception as e:
+            return f"⚠️ Status konnte nicht abgerufen werden: `{e}`"
+
+    msg = await asyncio.to_thread(check_quota)
+    await ctx.send(msg)
+
+
 @bot.command()
 async def ping(ctx):
     await ctx.send("Pong! Sporttip-Profi-Kritiker-Bot (Deutsch) läuft. Schreib **`!hilfe`** für alle Befehle.")
@@ -1772,10 +1812,13 @@ async def heute(ctx, *, filter_query: str = None):
     async with ctx.typing():
         chunks = await asyncio.to_thread(fetch_today_matches, filter_query)
         if not chunks:
+            if LAST_API_ERROR:
+                await ctx.send(f"⚠️ **API-Football Meldung:** `{LAST_API_ERROR}`\n*(Nutze `!limit` für deinen aktuellen Verbrauch.)*")
+                return
             msg = (
                 f"Heute keine noch bevorstehenden Männer-Sporttip-Spiele gefunden für **{filter_query}**."
                 if filter_query else
-                "Heute stehen keine noch nicht begonnenen Spiele mehr an (oder das Tageslimit der API ist erreicht)."
+                "Heute stehen keine noch nicht begonnenen Spiele mehr an."
             )
             await ctx.send(msg)
             return
@@ -1796,7 +1839,7 @@ async def heute(ctx, *, filter_query: str = None):
                 color=discord.Color.blue()
             )
             if idx == total_pages:
-                embed.set_footer(text="Befehle: !analyse <Team> | !kombi 4 12 uhr | !kombi 10 champions league | !hilfe")
+                embed.set_footer(text="Befehle: !analyse <Team> | !kombi 4 12 uhr | !limit | !hilfe")
             await ctx.send(embed=embed)
 
 
@@ -1913,7 +1956,7 @@ class HealthCheckHandler(BaseHTTPRequestHandler):
         self.wfile.write(b"Sporttip-Bot ist 24/7 online!")
 
     def log_message(self, format, *args):
-        pass  # Verhindert unnötige Ping-Einträge im Log
+        pass
 
 
 def start_keep_alive_server():
