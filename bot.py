@@ -1,5 +1,6 @@
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import re
 import time
@@ -12,7 +13,7 @@ from discord.ext import commands
 from dotenv import load_dotenv
 from google import genai
 
-# Keys aus .env / Render Environment laden (API_FOOTBALL_KEY wird nicht mehr benötigt!)
+# Keys aus .env / Render Environment laden
 load_dotenv()
 DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
@@ -34,17 +35,18 @@ bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
 ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 ESPN_STANDINGS_BASE = "https://site.api.espn.com/apis/v2/sports/soccer"
-LIVESCORE_BASE = "https://prod-public-api.livescore.com/v1/api/app/date/soccer"
 
 # Speicher-Cache (10 Minuten)
 API_CACHE = {}
 CACHE_TTL_SECONDS = 600
 
-# Wichtigste Sporttip-Ligen: ESPN-Slug -> (Deutscher Titel, Odds-API-Key)
-ESPN_LEAGUES = {
+# Ausschliesslich verifizierte MÄNNER-Profi-Ligen (ESPN-Slug -> (Deutscher Titel, Odds-API-Key))
+ESPN_MENS_LEAGUES = {
     "uefa.champions": ("International – UEFA Champions League", "soccer_uefa_champs_league"),
     "uefa.europa": ("International – UEFA Europa League", "soccer_uefa_europa_league"),
     "uefa.europa.conf": ("International – UEFA Conference League", "soccer_uefa_europa_conference_league"),
+    "uefa.nations": ("International – UEFA Nations League", "soccer_uefa_nations_league"),
+    "fifa.worldq.uefa": ("International – WM-Qualifikation Europa", "soccer_fifa_world_cup_qualifiers_europe"),
     "sui.1": ("Schweiz – Super League", "soccer_switzerland_superleague"),
     "ger.1": ("Deutschland – Bundesliga", "soccer_germany_bundesliga"),
     "ger.2": ("Deutschland – 2. Bundesliga", "soccer_germany_bundesliga2"),
@@ -55,10 +57,13 @@ ESPN_LEAGUES = {
     "eng.league_cup": ("England – EFL Cup", "soccer_england_efl_cup"),
     "esp.1": ("Spanien – La Liga", "soccer_spain_la_liga"),
     "esp.2": ("Spanien – La Liga 2", "soccer_spain_segunda_division"),
+    "esp.copa_del_rey": ("Spanien – Copa del Rey", "soccer_spain_copa_del_rey"),
     "ita.1": ("Italien – Serie A", "soccer_italy_serie_a"),
     "ita.2": ("Italien – Serie B", "soccer_italy_serie_b"),
+    "ita.coppa_italia": ("Italien – Coppa Italia", "soccer_italy_coppa_italia"),
     "fra.1": ("Frankreich – Ligue 1", "soccer_france_ligue_one"),
     "fra.2": ("Frankreich – Ligue 2", "soccer_france_ligue_two"),
+    "fra.coupe_de_france": ("Frankreich – Coupe de France", "soccer_france_coupe_de_france"),
     "ned.1": ("Niederlande – Eredivisie", "soccer_netherlands_eredivisie"),
     "por.1": ("Portugal – Primeira Liga", "soccer_portugal_primeira_liga"),
     "bel.1": ("Belgien – Pro League", "soccer_belgium_first_div"),
@@ -72,6 +77,39 @@ ESPN_LEAGUES = {
     "usa.1": ("USA – MLS", "soccer_usa_mls"),
     "bra.1": ("Brasilien – Série A", "soccer_brazil_campeonato"),
     "arg.1": ("Argentinien – Liga Profesional", "soccer_argentina_primera_division"),
+}
+
+ODDS_SPORT_TITLE_DE = {
+    "soccer_uefa_champs_league": "International – UEFA Champions League",
+    "soccer_uefa_europa_league": "International – UEFA Europa League",
+    "soccer_uefa_europa_conference_league": "International – UEFA Conference League",
+    "soccer_switzerland_superleague": "Schweiz – Super League",
+    "soccer_germany_bundesliga": "Deutschland – Bundesliga",
+    "soccer_germany_bundesliga2": "Deutschland – 2. Bundesliga",
+    "soccer_germany_dfb_pokal": "Deutschland – DFB-Pokal",
+    "soccer_epl": "England – Premier League",
+    "soccer_efl_champ": "England – Championship",
+    "soccer_fa_cup": "England – FA Cup",
+    "soccer_england_efl_cup": "England – EFL Cup",
+    "soccer_spain_la_liga": "Spanien – La Liga",
+    "soccer_spain_segunda_division": "Spanien – La Liga 2",
+    "soccer_italy_serie_a": "Italien – Serie A",
+    "soccer_italy_serie_b": "Italien – Serie B",
+    "soccer_france_ligue_one": "Frankreich – Ligue 1",
+    "soccer_france_ligue_two": "Frankreich – Ligue 2",
+    "soccer_netherlands_eredivisie": "Niederlande – Eredivisie",
+    "soccer_portugal_primeira_liga": "Portugal – Primeira Liga",
+    "soccer_belgium_first_div": "Belgien – Pro League",
+    "soccer_austria_bundesliga": "Österreich – Bundesliga",
+    "soccer_turkey_super_league": "Türkei – Süper Lig",
+    "soccer_spl": "Schottland – Premiership",
+    "soccer_greece_super_league": "Griechenland – Super League",
+    "soccer_denmark_superliga": "Dänemark – Superliga",
+    "soccer_sweden_allsvenskan": "Schweden – Allsvenskan",
+    "soccer_norway_eliteserien": "Norwegen – Eliteserien",
+    "soccer_usa_mls": "USA – MLS",
+    "soccer_brazil_campeonato": "Brasilien – Série A",
+    "soccer_argentina_primera_division": "Argentinien – Liga Profesional",
 }
 
 # Deutsche Teamnamen (wie auf Sporttip Schweiz angezeigt)
@@ -208,6 +246,7 @@ TEAM_NAME_DE = {
     "AZ Alkmaar": "AZ Alkmaar",
     "FC Twente": "FC Twente Enschede",
     "Club Brugge": "FC Brügge",
+    "Club Brugge KV": "FC Brügge",
     "Union St.-Gilloise": "Royale Union Saint-Gilloise",
     "Anderlecht": "RSC Anderlecht",
     "Galatasaray": "Galatasaray Istanbul",
@@ -221,9 +260,11 @@ TEAM_NAME_DE = {
     "Dinamo Zagreb": "Dinamo Zagreb",
     "Sparta Prague": "Sparta Prag",
     "Slavia Prague": "Slavia Prag",
+    "Slavia Praha": "Slavia Prag",
     "Shakhtar Donetsk": "Schachtar Donezk",
     "Dynamo Kiev": "Dynamo Kiew",
     "Olympiacos": "Olympiakos Piräus",
+    "AEK Athens": "AEK Athen",
     "PAOK Salonika": "PAOK Saloniki",
     "Panathinaikos": "Panathinaikos Athen",
     "FC Salzburg": "FC Red Bull Salzburg",
@@ -232,6 +273,8 @@ TEAM_NAME_DE = {
     "Rapid Vienna": "SK Rapid Wien",
     "Celtic": "Celtic Glasgow",
     "Rangers": "Glasgow Rangers",
+    "Viking": "Viking Stavanger",
+    "Viking FK": "Viking Stavanger",
 }
 
 FILTER_ALIASES = {
@@ -285,13 +328,13 @@ NATURAL_FILLER_WORDS = {
     "aus", "in", "im", "am", "den", "dem", "und"
 }
 
-EXCLUDED_LEAGUE_KEYWORDS = (
+EXCLUDED_KEYWORDS = (
     "youth", "junior", "junioren", "primavera", "espoirs", "academy",
     "reserve", "oberliga", "regionalliga", "amateur", "non league",
     "eccellenza", "tercera", "nacional b", "state", "regional",
-    "women", "frauen", "femenina", "femminile", "féminine", "feminino",
+    "women", "womens", "woman", "frauen", "femenina", "femminile", "féminine", "feminino",
     "vrouwen", "ladies", "damallsvenskan", "kvindeliga", "nadeshiko",
-    "we league", "nwsl", "wsl", "shebelieves", "arnold clark", "pinatar"
+    "we league", "nwsl", "wsl", "shebelieves", "arnold clark", "pinatar", "liga f"
 )
 
 
@@ -314,17 +357,19 @@ def normalize_filter_term(raw_filter: str) -> str:
     return FILTER_ALIASES.get(q, q)
 
 
-def is_mens_senior_match(league_name: str, home_team: str = "", away_team: str = "") -> bool:
-    league_l = league_name.lower()
+def is_mens_senior_match(extra_info: str, home_team: str = "", away_team: str = "") -> bool:
+    """Blockiert konsequent alle Frauen-, Jugend-, U- und Reserveteams."""
     home_l = home_team.lower().strip()
     away_l = away_team.lower().strip()
-    combined = f"{league_l} {home_l} {away_l}"
+    combined = f"{extra_info.lower()} {home_l} {away_l}"
 
-    if any(kw in combined for kw in EXCLUDED_LEAGUE_KEYWORDS):
+    if any(kw in combined for kw in EXCLUDED_KEYWORDS):
         return False
     if re.search(r"\b(u-?\d{2}|under\s?\d{2}|sub-?\d{2})\b", combined):
         return False
-    if re.search(r"(\(w\)|\bw)$", home_l) or re.search(r"(\(w\)|\bw)$", away_l):
+    if re.search(r"(\(w\)|\bw|\.w\.|_w_)$", home_l) or re.search(r"(\(w\)|\bw|\.w\.|_w_)$", away_l):
+        return False
+    if ".w." in combined or "_w_" in combined:
         return False
     if re.search(r"\b(ii|b|reserves|next gen)$", home_l) or re.search(r"\b(ii|b|reserves|next gen)$", away_l):
         return False
@@ -353,7 +398,7 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
 
     for attempt in range(2):
         try:
-            response = requests.get(url, headers=req_headers, params=params, timeout=12)
+            response = requests.get(url, headers=req_headers, params=params, timeout=10)
             if response.status_code != 200:
                 return {}
             data = response.json()
@@ -362,7 +407,7 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
             return data
         except Exception:
             if attempt == 0:
-                time.sleep(0.8)
+                time.sleep(0.5)
                 continue
             return {}
 
@@ -483,79 +528,19 @@ def matches_time_filter(timestamp: int, time_filter: dict) -> bool:
 
 
 # ==============================================================================
-# DATENQUELLEN: LIVESCORE + ESPN (GRATIS & OHNE KEY) + THE ODDS API
+# DATENQUELLEN: ESPN MÄNNER-LIGEN (PARALLEL) + THE ODDS API
 # ==============================================================================
 
-def _fetch_from_livescore(date_yyyymmdd: str) -> list[dict]:
-    """Versucht den öffentlichen LiveScore-Feed abzurufen (funktioniert wenn nicht IP-geblockt)."""
-    url = f"{LIVESCORE_BASE}/{date_yyyymmdd}/1"
-    data = cached_get(url, params={"MD": "1"})
-    stages = data.get("Stages", []) if isinstance(data, dict) else []
-    if not stages:
+def _fetch_single_espn_league(slug: str, date_yyyymmdd: str) -> list[dict]:
+    """Fragt exakt EINE verifizierte Männer-Liga bei ESPN ab."""
+    league_title, odds_key = ESPN_MENS_LEAGUES[slug]
+    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", params={"dates": date_yyyymmdd})
+    events = data.get("events", []) if isinstance(data, dict) else []
+    if not events:
         return []
 
     now_ts = int(time.time()) + 120
-    results = []
-    for stage in stages:
-        country_name = stage.get("Cnm", "")
-        comp_name = stage.get("Snm", "")
-        league_title = f"{country_name} – {comp_name}" if country_name else comp_name
-
-        for ev in stage.get("Events", []):
-            status = (ev.get("Eps") or "").upper()
-            if status not in ("NS", ""):
-                continue
-            t1 = ev.get("T1", [{}])
-            t2 = ev.get("T2", [{}])
-            raw_home = t1[0].get("Nm", "") if t1 else ""
-            raw_away = t2[0].get("Nm", "") if t2 else ""
-            if not raw_home or not raw_away:
-                continue
-            if not is_mens_senior_match(league_title, raw_home, raw_away):
-                continue
-
-            esd = str(ev.get("Esd") or "")
-            if len(esd) >= 14:
-                try:
-                    dt_utc = datetime.strptime(esd[:14], "%Y%m%d%H%M%S").replace(tzinfo=timezone.utc)
-                    ts = int(dt_utc.timestamp())
-                except Exception:
-                    continue
-            else:
-                continue
-
-            if ts <= now_ts:
-                continue
-
-            results.append({
-                "source": "livescore",
-                "event_id": str(ev.get("Eid", "")),
-                "espn_slug": "",
-                "odds_key": "",
-                "league": league_title,
-                "raw_home": raw_home,
-                "raw_away": raw_away,
-                "home_team": to_german_team_name(raw_home),
-                "away_team": to_german_team_name(raw_away),
-                "timestamp": ts,
-                "home_record": "",
-                "away_record": "",
-                "home_form": "",
-                "away_form": "",
-                "leaders": [],
-            })
-    return results
-
-
-def _fetch_from_espn_date(date_yyyymmdd: str) -> list[dict]:
-    """Holt alle bevorstehenden Spiele für ein Datum über die kostenlose ESPN Soccer API."""
-    now_ts = int(time.time()) + 120
-    results = []
-    seen_keys = set()
-
-    # 1. Globales ESPN Scoreboard für das Datum
-    all_data = cached_get(f"{ESPN_BASE}/all/scoreboard", params={"dates": date_yyyymmdd, "limit": "500"})
-    events = all_data.get("events", []) if isinstance(all_data, dict) else []
+    parsed = []
 
     for ev in events:
         status_state = ev.get("status", {}).get("type", {}).get("state", "")
@@ -566,19 +551,12 @@ def _fetch_from_espn_date(date_yyyymmdd: str) -> list[dict]:
         if ts <= now_ts:
             continue
 
+        season_slug = str(ev.get("season", {}).get("slug", ""))
+        ev_name = str(ev.get("name", ""))
         comps = ev.get("competitions", [])
         if not comps:
             continue
         comp = comps[0]
-
-        league_obj = ev.get("league") or comp.get("league") or {}
-        slug = league_obj.get("slug", "")
-        if slug in ESPN_LEAGUES:
-            league_title, odds_key = ESPN_LEAGUES[slug]
-        else:
-            raw_l_name = league_obj.get("name") or ev.get("season", {}).get("slug") or "Fussball"
-            league_title = raw_l_name
-            odds_key = ""
 
         competitors = comp.get("competitors", [])
         home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
@@ -590,13 +568,9 @@ def _fetch_from_espn_date(date_yyyymmdd: str) -> list[dict]:
         raw_away = away_c.get("team", {}).get("displayName", "")
         if not raw_home or not raw_away:
             continue
-        if not is_mens_senior_match(league_title, raw_home, raw_away):
-            continue
 
-        dedup_key = f"{raw_home.lower()}_{raw_away.lower()}_{ts // 3600}"
-        if dedup_key in seen_keys:
+        if not is_mens_senior_match(f"{slug} {league_title} {season_slug} {ev_name}", raw_home, raw_away):
             continue
-        seen_keys.add(dedup_key)
 
         h_rec = home_c.get("records", [{}])[0].get("summary", "") if home_c.get("records") else ""
         a_rec = away_c.get("records", [{}])[0].get("summary", "") if away_c.get("records") else ""
@@ -614,7 +588,7 @@ def _fetch_from_espn_date(date_yyyymmdd: str) -> list[dict]:
                 if ath and val:
                     leaders_info.append(f"{t_de} – {cat}: {ath} ({val})")
 
-        results.append({
+        parsed.append({
             "source": "espn",
             "event_id": str(ev.get("id", "")),
             "espn_slug": slug,
@@ -632,37 +606,7 @@ def _fetch_from_espn_date(date_yyyymmdd: str) -> list[dict]:
             "leaders": leaders_info,
         })
 
-    return results
-
-
-def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
-    """Kombiniert LiveScore + ESPN zu einer deduplizierten Liste bevorstehender Spiele."""
-    combined = []
-    seen = set()
-
-    for offset in days_offsets:
-        dt = datetime.now(SWISS_TZ) + timedelta(days=offset)
-        d_str = dt.strftime("%Y%m%d")
-
-        # 1. ESPN abrufen (primär auf Render, da unbegrenzt & kein Cloud-IP-Block)
-        espn_games = _fetch_from_espn_date(d_str)
-        for g in espn_games:
-            key = f"{g['home_team'].lower()}_{g['away_team'].lower()}_{g['timestamp'] // 3600}"
-            if key not in seen:
-                seen.add(key)
-                combined.append(g)
-
-        # 2. LiveScore zusätzlich abrufen, falls für das Datum noch Spiele fehlen
-        if len(espn_games) < 5:
-            ls_games = _fetch_from_livescore(d_str)
-            for g in ls_games:
-                key = f"{g['home_team'].lower()}_{g['away_team'].lower()}_{g['timestamp'] // 3600}"
-                if key not in seen:
-                    seen.add(key)
-                    combined.append(g)
-
-    combined.sort(key=lambda x: x["timestamp"])
-    return combined
+    return parsed
 
 
 def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
@@ -685,8 +629,84 @@ def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
     return [g for g in res if parse_iso_timestamp(g.get("commence_time", "")) > now_ts]
 
 
+def _fetch_mens_games_from_odds_api() -> list[dict]:
+    """Holt zusätzliche bevorstehende Männer-Fussballspiele direkt aus The Odds API."""
+    raw_games = fetch_odds_for_sport("upcoming", "h2h")
+    results = []
+    for og in raw_games:
+        s_key = str(og.get("sport_key", ""))
+        s_title = str(og.get("sport_title", "Fussball"))
+        if not s_key.startswith("soccer_"):
+            continue
+        raw_home = og.get("home_team", "")
+        raw_away = og.get("away_team", "")
+        if not is_mens_senior_match(f"{s_key} {s_title}", raw_home, raw_away):
+            continue
+
+        ts = parse_iso_timestamp(og.get("commence_time", ""))
+        if ts <= int(time.time()) + 120:
+            continue
+
+        de_league = ODDS_SPORT_TITLE_DE.get(s_key, s_title)
+        results.append({
+            "source": "odds_api",
+            "event_id": "",
+            "espn_slug": "",
+            "odds_key": s_key,
+            "league": de_league,
+            "raw_home": raw_home,
+            "raw_away": raw_away,
+            "home_team": to_german_team_name(raw_home),
+            "away_team": to_german_team_name(raw_away),
+            "timestamp": ts,
+            "home_record": "",
+            "away_record": "",
+            "home_form": "",
+            "away_form": "",
+            "leaders": [],
+        })
+    return results
+
+
+def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
+    """Ruft alle 30 Männer-Ligen auf ESPN parallel ab + ergänzt Spiele aus The Odds API."""
+    combined = []
+    seen = set()
+
+    tasks = []
+    with ThreadPoolExecutor(max_workers=15) as executor:
+        for offset in days_offsets:
+            dt = datetime.now(SWISS_TZ) + timedelta(days=offset)
+            d_str = dt.strftime("%Y%m%d")
+            for slug in ESPN_MENS_LEAGUES:
+                tasks.append(executor.submit(_fetch_single_espn_league, slug, d_str))
+
+        for future in as_completed(tasks):
+            try:
+                games = future.result()
+                for g in games:
+                    key = f"{g['home_team'].lower()}_{g['away_team'].lower()}_{g['timestamp'] // 3600}"
+                    if key not in seen:
+                        seen.add(key)
+                        combined.append(g)
+            except Exception:
+                continue
+
+    # Ergänze weitere bevorstehende Männer-Spiele aus The Odds API
+    max_ts = int((datetime.now(SWISS_TZ) + timedelta(days=max(days_offsets) + 1)).timestamp())
+    for g in _fetch_mens_games_from_odds_api():
+        if g["timestamp"] > max_ts:
+            continue
+        key = f"{g['home_team'].lower()}_{g['away_team'].lower()}_{g['timestamp'] // 3600}"
+        if key not in seen:
+            seen.add(key)
+            combined.append(g)
+
+    combined.sort(key=lambda x: x["timestamp"])
+    return combined
+
+
 def fetch_espn_standings_summary(slug: str, raw_home: str, raw_away: str) -> tuple[str, str]:
-    """Holt Tabellenplatz, Punkte und Tordifferenz aus den kostenlosen ESPN-Tabellen."""
     if not slug:
         return "", ""
     data = cached_get(f"{ESPN_STANDINGS_BASE}/{slug}/standings", ttl=3600)
@@ -724,7 +744,6 @@ def fetch_espn_standings_summary(slug: str, raw_home: str, raw_away: str) -> tup
 
 
 def fetch_espn_match_details(slug: str, event_id: str) -> dict:
-    """Holt Kader, Form und Spiel-Details aus dem kostenlosen ESPN Summary-Endpunkt."""
     if not slug or not event_id:
         return {}
     data = cached_get(f"{ESPN_BASE}/{slug}/summary", params={"event": event_id}, ttl=900)
@@ -811,34 +830,6 @@ def fetch_match_data(team_query: str):
             matched_game = g
             break
 
-    # Fallback: In The Odds API nach dem nächsten Spiel des Teams suchen
-    if not matched_game:
-        odds_upcoming = fetch_odds_for_sport("upcoming", "h2h,totals")
-        for og in odds_upcoming:
-            r_h = og.get("home_team", "")
-            r_a = og.get("away_team", "")
-            d_h = to_german_team_name(r_h)
-            d_a = to_german_team_name(r_a)
-            if q_lower in f"{r_h} {d_h} {r_a} {d_a}".lower():
-                matched_game = {
-                    "source": "odds_api",
-                    "event_id": "",
-                    "espn_slug": "",
-                    "odds_key": og.get("sport_key", "upcoming"),
-                    "league": og.get("sport_title", "Fussball"),
-                    "raw_home": r_h,
-                    "raw_away": r_a,
-                    "home_team": d_h,
-                    "away_team": d_a,
-                    "timestamp": parse_iso_timestamp(og.get("commence_time", "")),
-                    "home_record": "",
-                    "away_record": "",
-                    "home_form": "",
-                    "away_form": "",
-                    "leaders": [],
-                }
-                break
-
     if not matched_game:
         return None, f"Kein bevorstehendes Männer-Spiel für **{team_query}** in den nächsten Tagen gefunden."
 
@@ -847,7 +838,6 @@ def fetch_match_data(team_query: str):
     )
     details = fetch_espn_match_details(matched_game["espn_slug"], matched_game["event_id"])
 
-    # Live-Quoten von The Odds API holen
     sport_key = matched_game["odds_key"] or "upcoming"
     odds_res = fetch_odds_for_sport(sport_key, "h2h,totals")
     if not odds_res and sport_key != "upcoming":
@@ -945,11 +935,11 @@ Over/Under Tore Quoten: {data['totals_odds']}
 
 DATEN TEAM 1 ({data['home_team']}):
 Tabelle & Tore: {data['home_table']} | Aktuelle Form: {data['home_form']}
-Kader-Feldspieler: {data['home_roster'] if data['home_roster'] else 'Standard-Kader Saison 2026/27'}
+Kader-Feldspieler: {data['home_roster'] if data['home_roster'] else 'Aktueller Männer-Profikader'}
 
 DATEN TEAM 2 ({data['away_team']}):
 Tabelle & Tore: {data['away_table']} | Aktuelle Form: {data['away_form']}
-Kader-Feldspieler: {data['away_roster'] if data['away_roster'] else 'Standard-Kader Saison 2026/27'}
+Kader-Feldspieler: {data['away_roster'] if data['away_roster'] else 'Aktueller Männer-Profikader'}
 
 TOP-SCORER / LEADERS: {data['leaders'] if data['leaders'] else 'Keine separaten Leader-Tags'}
 VERLETZUNGEN / AUSFÄLLE: {data['injuries'] if data['injuries'] else 'Keine gemeldet'}
@@ -991,7 +981,7 @@ Block 2 (Die 3 besten Sporttip-Märkte für dieses Spiel, maximal 950 Zeichen):
 
 ===TORE_SPIELER===
 
-Block 3 (Sporttip-Markt «Spieler erzielt ein Tor» – 3 fitte Kandidaten, maximal 900 Zeichen):
+Block 3 (Sporttip-Markt «Spieler erzielt ein Tor» – 3 fitte Männer-Profis, maximal 900 Zeichen):
 1. **[Spielername]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
    • *Wieso:* [Torgefahr, Elfmeter/Standards, Rolle im Team & gegnerische Abwehr]
 2. **[Spielername 2]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
@@ -1001,7 +991,7 @@ Block 3 (Sporttip-Markt «Spieler erzielt ein Tor» – 3 fitte Kandidaten, maxi
 
 ===VORLAGEN_SPIELER===
 
-Block 4 (Sporttip-Markt «Spieler Torvorlagen» – 3 fitte Kandidaten, maximal 900 Zeichen):
+Block 4 (Sporttip-Markt «Spieler Torvorlagen» – 3 fitte Männer-Profis, maximal 900 Zeichen):
 1. **[Spielername]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
    • *Wieso:* [Spielmacher-Rolle, Flanken/Standards & Assist-Risiko]
 2. **[Spielername 2]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
@@ -1052,7 +1042,6 @@ def build_kombi_ticket(count: int, league_filter: str = None, goals_only: bool =
             return f"In den nächsten 3 Tagen wurden keine bevorstehenden Männer-Spiele für {' in '.join(filter_parts)} gefunden.", 0
         return "Aktuell stehen keine bevorstehenden Spiele für eine Kombi an.", 0
 
-    # Live-Quoten von The Odds API holen
     active_odds_keys = {g["odds_key"] for g in matching_games if g["odds_key"]}
     all_odds_games = []
     for s_key in list(active_odds_keys)[:8]:
@@ -1220,12 +1209,14 @@ def scan_sharp_money() -> str:
         if g_id:
             seen_ids.add(g_id)
 
-        if not str(game.get("sport_key", "")).startswith("soccer_"):
+        s_key = str(game.get("sport_key", ""))
+        s_title = str(game.get("sport_title", ""))
+        if not s_key.startswith("soccer_"):
             continue
 
         raw_home = game.get("home_team", "")
         raw_away = game.get("away_team", "")
-        if not is_mens_senior_match("", raw_home, raw_away):
+        if not is_mens_senior_match(f"{s_key} {s_title}", raw_home, raw_away):
             continue
 
         de_home = to_german_team_name(raw_home)
@@ -1328,14 +1319,14 @@ Liste die Top-Spots auf mit:
 
 @bot.event
 async def on_ready():
-    print(f"Eingeloggt als {bot.user} – Sporttip-Bot (Gratis LiveScore/ESPN + Odds API) ist bereit!")
+    print(f"Eingeloggt als {bot.user} – Sporttip-Bot (35 Männer-Ligen + Odds API) ist bereit!")
 
 
 @bot.command(name="hilfe", aliases=["befehle", "commands", "info", "help"])
 async def hilfe(ctx):
     embed = discord.Embed(
         title="📋 Alle Befehle – Sporttip Profi-Kritiker-Bot (Deutsch)",
-        description="Läuft komplett ohne API-Football-Sperren (ESPN + LiveScore + The Odds API) und zeigt nur **bevorstehende Männer-Spiele**:",
+        description="Durchsucht direkt **35 verifizierte Männer-Ligen + The Odds API** (keine Frauen-/Jugendspiele) und zeigt nur **bevorstehende Spiele**:",
         color=discord.Color.purple()
     )
     embed.add_field(
@@ -1349,8 +1340,8 @@ async def hilfe(ctx):
     embed.add_field(
         name="📊 2. Gnadenlose Profi-Kritiker Spiel- & Spieler-Analyse",
         value=(
-            "• **`!analyse <Teamname>`** → Analysiert das nächste bevorstehende Spiel und wählt aus allen Sporttip-Märkten (*Endergebnis 2up*, *2-Weg*, *Doppelte Chance*, *Over/Under Tore*, *1-X-2 + Over/Under*, *Spieler erzielt ein Tor*, *Spieler Torvorlagen*) die besten Tipps.\n"
-            "• *Beispiele:* `!analyse Bayern München`, `!analyse FC Arsenal`, `!analyse Inter Mailand`, `!analyse FC Basel`"
+            "• **`!analyse <Teamname>`** → Analysiert das nächste bevorstehende Männer-Spiel und wählt aus allen Sporttip-Märkten (*Endergebnis 2up*, *2-Weg*, *Doppelte Chance*, *Over/Under Tore*, *1-X-2 + Over/Under*, *Spieler erzielt ein Tor*, *Spieler Torvorlagen*) die besten Tipps.\n"
+            "• *Beispiele:* `!analyse FC Barcelona`, `!analyse Bayern München`, `!analyse FC Arsenal`, `!analyse FC Basel`"
         ),
         inline=False
     )
@@ -1358,8 +1349,8 @@ async def hilfe(ctx):
         name="🎟️ 3. Kombi-Generator (nach Uhrzeit, Liga & Wettart filterbar)",
         value=(
             "• **`!kombi <Anzahl>`** → Baut eine gemischte Kombi aus allen Sporttip-Märkten.\n"
-            "• **`!kombi <Anzahl> <Uhrzeit>`** → Nur Spiele zu dieser Anstosszeit (z. B. `!kombi 4 12 uhr`, `!kombi 5 15:30`, `!kombi 6 ab 20 uhr`).\n"
-            "• **`!kombi <Anzahl> <Wettbewerb>`** → Nur für diesen Wettbewerb (z. B. `!kombi 10 champions league`, `!kombi 5 bundesliga`).\n"
+            "• **`!kombi <Anzahl> <Uhrzeit>`** → Nur Spiele zu dieser Anstosszeit (z. B. `!kombi 4 18:45`, `!kombi 5 21 uhr`).\n"
+            "• **`!kombi <Anzahl> <Wettbewerb>`** → Nur für diesen Wettbewerb (z. B. `!kombi 9 champions league`, `!kombi 5 bundesliga`).\n"
             "• **`!kombi <Anzahl> tore`** → Reine Tor-Kombi (z. B. `!kombi 5 tore`)."
         ),
         inline=False
@@ -1373,7 +1364,7 @@ async def hilfe(ctx):
         name="📖 5. Sporttip-Lexikon & System-Check",
         value=(
             "• **`!begriffe`** → Erklärt alle deutschen Sporttip-Märkte.\n"
-            "• **`!status`** (oder `!limit`) → Prüft die Verbindung zu ESPN, LiveScore und The Odds API.\n"
+            "• **`!status`** (oder `!limit`) → Prüft die Verbindung zu den 35 Männer-Ligen und The Odds API.\n"
             "• **`!ping`** → Prüft, ob der Bot online ist."
         ),
         inline=False
@@ -1436,9 +1427,7 @@ async def begriffe(ctx):
 async def status_check(ctx):
     async with ctx.typing():
         def check_sources():
-            today_str = datetime.now(SWISS_TZ).strftime("%Y%m%d")
-            espn_games = _fetch_from_espn_date(today_str)
-            ls_games = _fetch_from_livescore(today_str)
+            games_today = get_upcoming_matches_for_days([0])
             odds_status = "Nicht geprüft"
             if ODDS_API_KEY:
                 try:
@@ -1453,9 +1442,9 @@ async def status_check(ctx):
                 except Exception as e:
                     odds_status = f"Fehler: {e}"
             return (
-                f"✅ **Datenquellen-Status (Ohne API-Football!)**\n"
-                f"• **ESPN Soccer API (Gratis/Unbegrenzt):** **{len(espn_games)}** bevorstehende Spiele heute gefunden\n"
-                f"• **LiveScore Feed:** **{len(ls_games)}** Spiele direkt abrufbar\n"
+                f"✅ **Datenquellen-Status (Nur Männer-Profi-Ligen)**\n"
+                f"• **Bevorstehende Männer-Spiele heute:** **{len(games_today)} Spiele** gefunden\n"
+                f"• **Abgedeckte Ligen:** {len(ESPN_MENS_LEAGUES)} verifizierte Männer-Ligen + Odds API\n"
                 f"• **The Odds API (Quoten):** {odds_status}"
             )
 
@@ -1465,7 +1454,7 @@ async def status_check(ctx):
 
 @bot.command()
 async def ping(ctx):
-    await ctx.send("Pong! Sporttip-Profi-Kritiker-Bot (Gratis-Engine) läuft. Schreib **`!hilfe`** für alle Befehle.")
+    await ctx.send("Pong! Sporttip-Profi-Kritiker-Bot (Nur Männer-Ligen) läuft. Schreib **`!hilfe`** für alle Befehle.")
 
 
 @bot.command()
@@ -1476,7 +1465,7 @@ async def heute(ctx, *, filter_query: str = None):
             msg = (
                 f"Heute keine noch bevorstehenden Männer-Sporttip-Spiele gefunden für **{filter_query}**."
                 if filter_query else
-                "Heute stehen keine noch nicht begonnenen Spiele mehr an."
+                "Heute stehen keine noch nicht begonnenen Männer-Spiele mehr an."
             )
             await ctx.send(msg)
             return
@@ -1484,9 +1473,9 @@ async def heute(ctx, *, filter_query: str = None):
         total_pages = len(chunks)
         for idx, chunk in enumerate(chunks, start=1):
             title = (
-                f"⚽ Bevorstehende Sporttip-Spiele heute ({filter_query})"
+                f"⚽ Bevorstehende Männer-Spiele heute ({filter_query})"
                 if filter_query else
-                "⚽ Bevorstehende Sporttip-Spiele heute (Deutsch – Nur Männer-Ligen)"
+                "⚽ Bevorstehende Männer-Spiele heute (Sporttip Deutsch)"
             )
             if total_pages > 1:
                 title += f" [{idx}/{total_pages}]"
@@ -1497,14 +1486,14 @@ async def heute(ctx, *, filter_query: str = None):
                 color=discord.Color.blue()
             )
             if idx == total_pages:
-                embed.set_footer(text="Befehle: !analyse <Team> | !kombi 4 12 uhr | !kombi 10 champions league | !hilfe")
+                embed.set_footer(text="Befehle: !analyse <Team> | !kombi 9 champions league | !status | !hilfe")
             await ctx.send(embed=embed)
 
 
 @bot.command()
 async def analyse(ctx, *, team: str = None):
     if not team:
-        await ctx.send("Bitte gib ein Team an, z. B. `!analyse Bayern München`, `!analyse FC Arsenal` oder `!analyse FC Basel`.")
+        await ctx.send("Bitte gib ein Team an, z. B. `!analyse FC Barcelona`, `!analyse Bayern München` oder `!analyse FC Basel`.")
         return
 
     async with ctx.typing():
@@ -1551,7 +1540,7 @@ async def analyse(ctx, *, team: str = None):
             value=safe_field_text(assist_players_text, 950),
             inline=False
         )
-        embed.set_footer(text="Sporttip (Swisslos) Deutsch • Nur bevorstehende Spiele • !begriffe für Infos")
+        embed.set_footer(text="Sporttip (Swisslos) Deutsch • Nur Männer-Profi-Spiele • !begriffe für Infos")
         await ctx.send(embed=embed)
 
 
@@ -1560,7 +1549,7 @@ async def kombi(ctx, *, query: str = None):
     anzahl, league_filter, goals_only, time_filter = parse_kombi_query(query)
 
     if anzahl < 2:
-        await ctx.send("Eine Kombi braucht mindestens **2** Spiele, z. B. `!kombi 4 12 uhr` oder `!kombi 10 champions league`.")
+        await ctx.send("Eine Kombi braucht mindestens **2** Spiele, z. B. `!kombi 4 21 uhr` oder `!kombi 9 champions league`.")
         return
 
     async with ctx.typing():
@@ -1590,7 +1579,7 @@ async def kombi(ctx, *, query: str = None):
                 color=discord.Color.gold()
             )
             if idx == total_pages:
-                embed.set_footer(text="Nur bevorstehende Spiele • Gesamtquote ist ein Richtwert • Schreib !begriffe für Infos")
+                embed.set_footer(text="Nur Männer-Spiele • Gesamtquote ist ein Richtwert • Schreib !begriffe für Infos")
             await ctx.send(embed=embed)
 
 
@@ -1603,7 +1592,7 @@ async def value(ctx):
             description=result[:3800],
             color=discord.Color.red()
         )
-        embed.set_footer(text="Nur bevorstehende Spiele • Vergleicht Profi-Quoten (Pinnacle) mit dem Gesamtmarkt")
+        embed.set_footer(text="Nur bevorstehende Männer-Spiele • Vergleicht Profi-Quoten (Pinnacle) mit dem Markt")
         await ctx.send(embed=embed)
 
 
