@@ -108,35 +108,36 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <meta name="theme-color" content="#0c1017" />
+  <meta name="theme-color" content="#0b1322" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <title>Sporttip Match-Center • Schweiz</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
   <style>
     :root {
-      --bg: #0c1017;
-      --surface: rgba(19, 25, 36, 0.88);
-      --surface-solid: #131924;
-      --surface-elevated: #1a2232;
-      --border: rgba(255, 255, 255, 0.08);
-      --border-strong: rgba(255, 255, 255, 0.16);
-      --swiss-red: #d52b1e;
-      --swiss-red-hover: #b91c1c;
-      --alpine-green: #16a34a;
-      --alpine-amber: #d97706;
-      --text: #f3f5f8;
-      --text-secondary: #cbd5e1;
-      --muted: #8b98a9;
-      --tabular: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --bg-base: #0a111e;
+      --glass-bg: rgba(18, 25, 40, 0.48);
+      --glass-bg-hover: rgba(26, 36, 56, 0.62);
+      --glass-bg-strong: rgba(14, 20, 33, 0.66);
+      --glass-input: rgba(8, 13, 22, 0.55);
+      --glass-border: rgba(255, 255, 255, 0.16);
+      --glass-border-hover: rgba(255, 255, 255, 0.30);
+      --glass-specular: inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 0.5px rgba(255, 255, 255, 0.08);
+      --glass-shadow: 0 14px 38px rgba(0, 0, 0, 0.36);
+      --blur-main: blur(28px) saturate(185%);
+      --blur-pill: blur(20px) saturate(170%);
+      --swiss-red: #e0281b;
+      --swiss-red-hover: #c81e12;
+      --alpine-green: #22c55e;
+      --text: #ffffff;
+      --text-secondary: rgba(241, 245, 249, 0.88);
+      --muted: rgba(203, 213, 225, 0.72);
+      --font-apple: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI", Roboto, sans-serif;
     }
 
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
     body {
-      font-family: var(--tabular);
-      background-color: var(--bg);
+      font-family: var(--font-apple);
+      background-color: var(--bg-base);
       color: var(--text);
       line-height: 1.5;
       min-height: 100vh;
@@ -144,50 +145,55 @@ HTML_PAGE = r"""<!DOCTYPE html>
       -webkit-font-smoothing: antialiased;
     }
 
-    /* ALPINE HERO BACKDROP (FIXED SUBTLE SWISS MOUNTAINS) */
-    .alpine-canvas {
+    /* FULL-VIEWPORT SWISS ALPS WALLPAPER (VISIBLE THROUGH GLASS CARDS) */
+    .alpine-wallpaper {
       position: fixed;
-      top: 0; left: 0; right: 0;
-      height: 440px;
+      inset: 0;
       z-index: 0;
       pointer-events: none;
       overflow: hidden;
+      background: linear-gradient(180deg, #0c182c 0%, #162b49 36%, #243f66 64%, #0d1523 100%);
     }
-    .alpine-photo {
+    .alpine-svg-scene {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+    }
+    .alpine-photo-layer {
+      position: absolute;
+      inset: 0;
       width: 100%;
       height: 100%;
       object-fit: cover;
-      object-position: center 35%;
-      opacity: 0.26;
-      filter: saturate(0.85) contrast(1.08);
+      object-position: center 42%;
+      opacity: 0.62;
+      filter: contrast(1.06) saturate(1.12);
+      transition: opacity 0.5s ease;
     }
-    .alpine-silhouette {
+    .alpine-atmosphere-scrim {
       position: absolute;
       inset: 0;
-      width: 100%;
-      height: 100%;
-      opacity: 0.55;
-    }
-    .alpine-fade {
-      position: absolute;
-      inset: 0;
-      background: linear-gradient(
-        180deg,
-        rgba(12, 16, 23, 0.35) 0%,
-        rgba(12, 16, 23, 0.72) 58%,
-        var(--bg) 100%
-      );
+      background:
+        radial-gradient(ellipse at 50% 18%, rgba(125, 175, 245, 0.14), transparent 62%),
+        linear-gradient(
+          180deg,
+          rgba(8, 14, 26, 0.34) 0%,
+          rgba(10, 17, 30, 0.24) 45%,
+          rgba(8, 13, 23, 0.68) 100%
+        );
     }
 
-    /* HEADER */
+    /* APPLE FROSTED GLASS HEADER */
     header {
       position: sticky;
       top: 0;
       z-index: 40;
-      background: rgba(12, 16, 23, 0.78);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border-bottom: 1px solid var(--border);
+      background: rgba(13, 19, 32, 0.52);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      border-bottom: 1px solid var(--glass-border);
+      box-shadow: 0 4px 24px rgba(0, 0, 0, 0.22);
       padding: 13px 20px;
     }
     .header-inner {
@@ -202,28 +208,27 @@ HTML_PAGE = r"""<!DOCTYPE html>
       display: flex;
       align-items: center;
       gap: 11px;
-      font-weight: 800;
+      font-weight: 700;
       font-size: 1.08rem;
       letter-spacing: -0.02em;
     }
     .swiss-crest {
       width: 30px;
       height: 30px;
-      border-radius: 7px;
-      background: var(--swiss-red);
+      border-radius: 8px;
+      background: linear-gradient(145deg, #ef3326, #c61c10);
       display: flex;
       align-items: center;
       justify-content: center;
       flex-shrink: 0;
-      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+      box-shadow: 0 3px 10px rgba(224, 40, 27, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.35);
     }
     .brand-sub {
-      font-size: 0.72rem;
-      font-weight: 600;
+      font-size: 0.74rem;
+      font-weight: 500;
       color: var(--muted);
       padding-left: 10px;
-      border-left: 1px solid var(--border-strong);
-      letter-spacing: 0.02em;
+      border-left: 1px solid rgba(255, 255, 255, 0.18);
     }
     .live-indicator {
       display: inline-flex;
@@ -231,58 +236,65 @@ HTML_PAGE = r"""<!DOCTYPE html>
       gap: 7px;
       font-size: 0.76rem;
       font-weight: 600;
-      color: var(--text-secondary);
-      background: rgba(255, 255, 255, 0.05);
-      border: 1px solid var(--border);
-      padding: 5px 11px;
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.10);
+      backdrop-filter: var(--blur-pill);
+      -webkit-backdrop-filter: var(--blur-pill);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      padding: 5px 12px;
       border-radius: 999px;
       white-space: nowrap;
     }
     .live-dot {
-      width: 6px;
-      height: 6px;
+      width: 7px;
+      height: 7px;
       border-radius: 50%;
-      background: #22c55e;
+      background: #34d399;
+      box-shadow: 0 0 8px #34d399;
     }
 
-    /* ALPINE WELCOME STRIP */
+    /* HERO TITLE */
     .hero-banner {
       position: relative;
       z-index: 2;
       max-width: 1160px;
-      margin: 20px auto 0;
+      margin: 22px auto 0;
       padding: 0 16px;
     }
-    .hero-banner-inner {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-end;
-      flex-wrap: wrap;
-      gap: 12px;
-      padding-bottom: 14px;
-      border-bottom: 1px solid var(--border);
-    }
     .hero-title {
-      font-size: 1.45rem;
-      font-weight: 800;
-      letter-spacing: -0.025em;
+      font-size: 1.55rem;
+      font-weight: 700;
+      letter-spacing: -0.028em;
       color: #ffffff;
+      text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45);
     }
     .hero-subtitle {
-      font-size: 0.84rem;
-      color: var(--muted);
-      margin-top: 2px;
+      font-size: 0.86rem;
+      color: var(--text-secondary);
+      margin-top: 3px;
+      text-shadow: 0 1px 10px rgba(0, 0, 0, 0.45);
     }
 
-    /* NAVIGATION TABS */
-    .nav-tabs {
+    /* APPLE SEGMENTED GLASS NAVIGATION */
+    .nav-wrap {
       position: relative;
       z-index: 2;
       max-width: 1160px;
-      margin: 14px auto 0;
+      margin: 16px auto 0;
       padding: 0 16px;
-      display: flex;
-      gap: 6px;
+    }
+    .nav-tabs {
+      display: inline-flex;
+      max-width: 100%;
+      gap: 4px;
+      padding: 5px;
+      border-radius: 16px;
+      background: rgba(15, 22, 36, 0.48);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow), var(--glass-specular);
       overflow-x: auto;
       scrollbar-width: none;
     }
@@ -290,39 +302,36 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .tab-btn {
       display: inline-flex;
       align-items: center;
-      gap: 8px;
-      background: rgba(19, 25, 36, 0.75);
+      gap: 7px;
+      background: transparent;
       color: var(--muted);
-      border: 1px solid var(--border);
-      padding: 9px 16px;
-      border-radius: 10px;
+      border: 1px solid transparent;
+      padding: 8px 15px;
+      border-radius: 12px;
+      font-family: inherit;
       font-weight: 600;
-      font-size: 0.86rem;
+      font-size: 0.85rem;
       cursor: pointer;
       white-space: nowrap;
-      transition: all 0.15s ease;
+      transition: all 0.18s ease;
     }
     .tab-btn:hover {
-      color: var(--text);
-      background: var(--surface-elevated);
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.07);
     }
     .tab-btn.active {
-      background: #f8fafc;
-      color: #0c1017;
-      border-color: #f8fafc;
-      font-weight: 700;
+      background: rgba(255, 255, 255, 0.18);
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.24);
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.32);
     }
     .tab-count {
-      background: rgba(213, 43, 30, 0.18);
-      color: #fca5a5;
+      background: var(--swiss-red);
+      color: #ffffff;
       padding: 1px 7px;
       border-radius: 999px;
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       font-weight: 700;
-    }
-    .tab-btn.active .tab-count {
-      background: var(--swiss-red);
-      color: #fff;
     }
 
     main {
@@ -332,51 +341,58 @@ HTML_PAGE = r"""<!DOCTYPE html>
       margin: 16px auto;
       padding: 0 16px;
     }
-    .panel { display: none; animation: fadeIn 0.18s ease; }
+    .panel { display: none; animation: fadeIn 0.2s ease; }
     .panel.active { display: block; }
-    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
 
-    /* QUICK LEAGUE PILLS */
+    /* GLASS PILLS */
     .quick-pills {
       display: flex;
-      gap: 6px;
+      gap: 7px;
       overflow-x: auto;
       padding-bottom: 12px;
       scrollbar-width: none;
     }
     .quick-pills::-webkit-scrollbar { display: none; }
     .q-pill {
-      background: rgba(19, 25, 36, 0.82);
-      border: 1px solid var(--border);
+      background: rgba(18, 25, 40, 0.46);
+      backdrop-filter: var(--blur-pill);
+      -webkit-backdrop-filter: var(--blur-pill);
+      border: 1px solid var(--glass-border);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
       color: var(--text-secondary);
-      padding: 6px 13px;
-      border-radius: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
+      font-family: inherit;
       font-size: 0.79rem;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: all 0.14s ease;
+      transition: all 0.16s ease;
     }
     .q-pill:hover {
-      border-color: var(--border-strong);
-      color: #fff;
-    }
-    .q-pill.active {
-      background: rgba(213, 43, 30, 0.16);
-      border-color: rgba(213, 43, 30, 0.55);
+      background: rgba(255, 255, 255, 0.14);
       color: #ffffff;
     }
+    .q-pill.active {
+      background: rgba(255, 255, 255, 0.22);
+      border-color: rgba(255, 255, 255, 0.36);
+      color: #ffffff;
+      box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
 
-    /* FILTER BAR */
+    /* APPLE GLASS FILTER BAR */
     .filter-bar {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(195px, 1fr));
       gap: 12px;
-      background: var(--surface);
-      backdrop-filter: blur(14px);
-      padding: 15px;
-      border-radius: 14px;
-      border: 1px solid var(--border);
+      background: var(--glass-bg);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      padding: 16px;
+      border-radius: 20px;
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow), var(--glass-specular);
       margin-bottom: 18px;
     }
     label {
@@ -384,30 +400,38 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-size: 0.71rem;
       color: var(--muted);
       margin-bottom: 5px;
-      font-weight: 700;
+      font-weight: 600;
       text-transform: uppercase;
       letter-spacing: 0.05em;
     }
     select, input[type="text"], input[type="number"] {
       width: 100%;
-      background: #090d13;
-      color: var(--text);
-      border: 1px solid var(--border);
-      padding: 10px 12px;
-      border-radius: 9px;
+      background: var(--glass-input);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      padding: 10px 13px;
+      border-radius: 12px;
       font-family: inherit;
       font-size: 0.9rem;
       outline: none;
-      transition: border-color 0.15s;
+      transition: border-color 0.15s, background 0.15s;
     }
-    select:focus, input:focus { border-color: rgba(255, 255, 255, 0.35); }
+    select option {
+      background: #101827;
+      color: #ffffff;
+    }
+    select:focus, input:focus {
+      border-color: rgba(255, 255, 255, 0.42);
+      background: rgba(12, 18, 30, 0.75);
+    }
 
     .btn {
-      background: var(--swiss-red);
-      color: #fff;
-      border: none;
+      background: linear-gradient(180deg, #ea3326 0%, #c91e12 100%);
+      color: #ffffff;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 6px 18px rgba(224, 40, 27, 0.32), inset 0 1px 0 rgba(255, 255, 255, 0.32);
       padding: 10px 16px;
-      border-radius: 9px;
+      border-radius: 12px;
       font-family: inherit;
       font-weight: 600;
       font-size: 0.87rem;
@@ -416,51 +440,49 @@ HTML_PAGE = r"""<!DOCTYPE html>
       align-items: center;
       justify-content: center;
       gap: 7px;
-      transition: background 0.15s ease, transform 0.1s ease;
+      transition: transform 0.12s ease, filter 0.15s ease;
     }
-    .btn:hover { background: var(--swiss-red-hover); }
+    .btn:hover { filter: brightness(1.07); transform: translateY(-1px); }
     .btn:active { transform: scale(0.99); }
     .btn-secondary {
-      background: var(--surface-elevated);
-      border: 1px solid var(--border-strong);
-      color: var(--text);
+      background: rgba(255, 255, 255, 0.11);
+      backdrop-filter: var(--blur-pill);
+      -webkit-backdrop-filter: var(--blur-pill);
+      border: 1px solid rgba(255, 255, 255, 0.20);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+      color: #ffffff;
     }
-    .btn-secondary:hover { background: #232e42; }
-    .btn-sm { padding: 8px 12px; font-size: 0.81rem; border-radius: 8px; }
+    .btn-secondary:hover { background: rgba(255, 255, 255, 0.18); }
+    .btn-sm { padding: 7px 12px; font-size: 0.8rem; border-radius: 10px; }
 
-    /* MATCH CARDS GRID */
+    /* APPLE LIQUID GLASS MATCH CARDS */
     .matches-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
-      gap: 13px;
+      gap: 14px;
     }
     .match-card {
       position: relative;
       overflow: hidden;
-      background: var(--surface);
-      backdrop-filter: blur(12px);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 16px;
+      background: var(--glass-bg);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow), var(--glass-specular);
+      border-radius: 22px;
+      padding: 17px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 13px;
+      gap: 14px;
       cursor: pointer;
-      transition: transform 0.15s ease, border-color 0.15s ease, background 0.15s ease;
-    }
-    .match-card::before {
-      content: "";
-      position: absolute;
-      top: 0; left: 0; bottom: 0;
-      width: 3px;
-      background: linear-gradient(180deg, var(--club-home, #d52b1e), var(--club-away, #334155));
-      opacity: 0.85;
+      transition: transform 0.18s ease, border-color 0.18s ease, background 0.18s ease, box-shadow 0.18s ease;
     }
     .match-card:hover {
-      transform: translateY(-2px);
-      border-color: var(--border-strong);
-      background: rgba(24, 32, 46, 0.94);
+      transform: translateY(-3px);
+      background: var(--glass-bg-hover);
+      border-color: var(--glass-border-hover);
+      box-shadow: 0 20px 44px rgba(0, 0, 0, 0.44), inset 0 1px 0 rgba(255, 255, 255, 0.34);
     }
     .match-meta {
       display: flex;
@@ -478,10 +500,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .kickoff-badge {
       font-variant-numeric: tabular-nums;
-      background: rgba(255, 255, 255, 0.06);
-      color: var(--text);
-      padding: 3px 8px;
-      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.11);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      color: #ffffff;
+      padding: 3px 9px;
+      border-radius: 999px;
       font-weight: 600;
       white-space: nowrap;
     }
@@ -503,40 +526,41 @@ HTML_PAGE = r"""<!DOCTYPE html>
       min-width: 0;
     }
     .team-crest {
-      width: 30px;
-      height: 30px;
+      width: 31px;
+      height: 31px;
       object-fit: contain;
       flex-shrink: 0;
+      filter: drop-shadow(0 2px 6px rgba(0, 0, 0, 0.35));
     }
     .crest-fallback {
-      width: 30px;
-      height: 30px;
+      width: 31px;
+      height: 31px;
       border-radius: 50%;
-      background: rgba(255, 255, 255, 0.06);
-      border: 1px solid var(--border-strong);
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.20);
       display: flex;
       align-items: center;
       justify-content: center;
       font-size: 0.72rem;
       font-weight: 700;
-      color: var(--text-secondary);
+      color: #ffffff;
       flex-shrink: 0;
     }
     .team-name {
-      font-size: 0.98rem;
+      font-size: 0.99rem;
       font-weight: 700;
-      letter-spacing: -0.01em;
+      letter-spacing: -0.015em;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .team-rec {
       font-variant-numeric: tabular-nums;
-      font-size: 0.73rem;
-      color: var(--muted);
-      background: rgba(255, 255, 255, 0.04);
-      padding: 2px 7px;
-      border-radius: 5px;
+      font-size: 0.72rem;
+      color: var(--text-secondary);
+      background: rgba(255, 255, 255, 0.08);
+      padding: 2px 8px;
+      border-radius: 6px;
       flex-shrink: 0;
     }
     .card-footer {
@@ -545,7 +569,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       align-items: center;
       gap: 10px;
       padding-top: 10px;
-      border-top: 1px solid var(--border);
+      border-top: 1px solid rgba(255, 255, 255, 0.10);
     }
     .stadium-line {
       font-size: 0.75rem;
@@ -560,21 +584,24 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .open-link {
       font-size: 0.78rem;
-      font-weight: 700;
-      color: #f8fafc;
-      display: inline-flex;
-      align-items: center;
-      gap: 4px;
+      font-weight: 600;
+      color: #ffffff;
+      background: rgba(255, 255, 255, 0.10);
+      padding: 4px 10px;
+      border-radius: 999px;
+      border: 1px solid rgba(255, 255, 255, 0.14);
       white-space: nowrap;
       flex-shrink: 0;
     }
 
-    /* FULL-SCREEN MATCH-CENTER MODAL */
+    /* FULL-SCREEN APPLE GLASS MATCH-CENTER MODAL */
     .modal-overlay {
       display: none;
       position: fixed;
       inset: 0;
-      background: #080b10;
+      background: rgba(6, 10, 18, 0.65);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       z-index: 100;
       overflow-y: auto;
     }
@@ -592,30 +619,33 @@ HTML_PAGE = r"""<!DOCTYPE html>
       height: 100%;
       object-fit: cover;
       object-position: center;
-      filter: brightness(0.28) blur(14px) saturate(1.1);
-      transform: scale(1.06);
+      opacity: 0.45;
+      filter: blur(22px) saturate(1.35);
+      transform: scale(1.08);
     }
     .fullscreen-stadium-tint {
       position: absolute;
       inset: 0;
-      background: linear-gradient(180deg, rgba(12, 16, 23, 0.42) 0%, rgba(12, 16, 23, 0.94) 65%, #0c1017 100%);
+      background: linear-gradient(180deg, rgba(10, 16, 28, 0.35) 0%, rgba(10, 16, 28, 0.85) 100%);
     }
 
     .match-center-shell {
       position: relative;
       z-index: 2;
       max-width: 900px;
-      margin: 18px auto 56px;
+      margin: 20px auto 56px;
       padding: 0 14px;
     }
 
     .stadium-stage {
       position: relative;
-      border-radius: 18px;
+      border-radius: 26px;
       overflow: hidden;
-      border: 1px solid var(--border-strong);
-      background: #101622;
-      box-shadow: 0 20px 50px rgba(0, 0, 0, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      background: rgba(16, 23, 38, 0.55);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.5), var(--glass-specular);
     }
     .stadium-panorama {
       position: relative;
@@ -628,12 +658,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       height: 100%;
       object-fit: cover;
       object-position: center;
-      filter: brightness(0.82) contrast(1.04);
+      filter: brightness(0.86) contrast(1.04);
     }
     .stadium-panorama-fade {
       position: absolute;
       inset: 0;
-      background: linear-gradient(180deg, rgba(12, 16, 23, 0.35) 0%, rgba(12, 16, 23, 0.12) 45%, rgba(16, 22, 34, 0.98) 100%);
+      background: linear-gradient(180deg, rgba(10, 16, 28, 0.25) 0%, rgba(10, 16, 28, 0.08) 45%, rgba(16, 23, 38, 0.92) 100%);
     }
     .stage-top-controls {
       position: absolute;
@@ -651,29 +681,31 @@ HTML_PAGE = r"""<!DOCTYPE html>
       display: inline-flex;
       align-items: center;
       gap: 7px;
-      background: rgba(12, 16, 23, 0.78);
-      backdrop-filter: blur(12px);
-      -webkit-backdrop-filter: blur(12px);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      color: #f8fafc;
+      background: rgba(14, 20, 34, 0.56);
+      backdrop-filter: var(--blur-pill);
+      -webkit-backdrop-filter: var(--blur-pill);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+      color: #ffffff;
       font-size: 0.78rem;
       font-weight: 600;
-      padding: 6px 13px;
-      border-radius: 8px;
+      padding: 6px 14px;
+      border-radius: 999px;
     }
 
     .broadcast-header {
       position: relative;
       z-index: 3;
-      margin-top: -52px;
+      margin-top: -54px;
       padding: 0 18px 18px;
     }
     .matchup-glass {
-      background: rgba(18, 24, 36, 0.88);
-      backdrop-filter: blur(18px);
-      -webkit-backdrop-filter: blur(18px);
-      border: 1px solid var(--border-strong);
-      border-radius: 15px;
+      background: rgba(22, 30, 48, 0.56);
+      backdrop-filter: blur(32px) saturate(190%);
+      -webkit-backdrop-filter: blur(32px) saturate(190%);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: 0 14px 36px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+      border-radius: 20px;
       padding: 18px 16px;
       display: grid;
       grid-template-columns: 1fr auto 1fr;
@@ -690,9 +722,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .crest-halo {
       width: 72px;
       height: 72px;
-      border-radius: 16px;
-      background: rgba(255, 255, 255, 0.04);
-      border: 1px solid var(--border-strong);
+      border-radius: 18px;
+      background: rgba(255, 255, 255, 0.10);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -706,11 +739,11 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .crest-halo-initials {
       font-size: 1.25rem;
       font-weight: 800;
-      color: var(--text);
+      color: #ffffff;
     }
     .b-team-name {
       font-size: 1.08rem;
-      font-weight: 800;
+      font-weight: 700;
       letter-spacing: -0.015em;
     }
     .b-team-role {
@@ -727,78 +760,90 @@ HTML_PAGE = r"""<!DOCTYPE html>
       gap: 5px;
     }
     .vs-pill {
-      background: rgba(255, 255, 255, 0.08);
-      border: 1px solid var(--border-strong);
-      color: #fff;
+      background: rgba(255, 255, 255, 0.14);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #ffffff;
       padding: 4px 12px;
-      border-radius: 6px;
+      border-radius: 999px;
       font-size: 0.74rem;
-      font-weight: 800;
+      font-weight: 700;
       letter-spacing: 0.1em;
     }
     .b-kickoff {
       font-variant-numeric: tabular-nums;
       font-size: 0.84rem;
       font-weight: 700;
-      color: #f8fafc;
+      color: #ffffff;
     }
     .b-league {
       font-size: 0.72rem;
       color: var(--muted);
     }
 
-    /* INNER SUB-TABS */
+    /* INNER APPLE SEGMENTED SUB-TABS */
     .sub-tabs {
       display: flex;
-      gap: 6px;
+      gap: 5px;
       margin-top: 14px;
+      padding: 5px;
+      border-radius: 15px;
+      background: rgba(16, 23, 38, 0.56);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-specular);
       overflow-x: auto;
       scrollbar-width: none;
     }
     .sub-tabs::-webkit-scrollbar { display: none; }
     .sub-tab-btn {
       flex: 1;
-      background: rgba(19, 25, 36, 0.85);
-      border: 1px solid var(--border);
+      background: transparent;
+      border: 1px solid transparent;
       color: var(--muted);
-      padding: 10px 14px;
-      border-radius: 10px;
+      padding: 9px 14px;
+      border-radius: 11px;
+      font-family: inherit;
       font-size: 0.83rem;
       font-weight: 600;
       cursor: pointer;
       white-space: nowrap;
-      transition: all 0.14s ease;
+      transition: all 0.16s ease;
     }
-    .sub-tab-btn:hover { color: var(--text); }
+    .sub-tab-btn:hover { color: #ffffff; }
     .sub-tab-btn.active {
-      background: #f8fafc;
-      color: #0c1017;
-      border-color: #f8fafc;
-      font-weight: 700;
+      background: rgba(255, 255, 255, 0.20);
+      color: #ffffff;
+      border-color: rgba(255, 255, 255, 0.26);
+      box-shadow: 0 4px 12px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.30);
     }
     .sub-panel { display: none; margin-top: 12px; }
-    .sub-panel.active { display: block; animation: fadeIn 0.16s ease; }
+    .sub-panel.active { display: block; animation: fadeIn 0.18s ease; }
 
-    /* CLICKABLE ODDS STRIP */
+    /* CLICKABLE GLASS ODDS STRIP */
     .odds-strip {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
-      gap: 8px;
+      gap: 9px;
       margin-top: 14px;
     }
     .odd-btn {
-      background: rgba(16, 22, 34, 0.9);
-      border: 1px solid var(--border-strong);
-      border-radius: 10px;
-      padding: 9px 11px;
-      color: var(--text);
+      background: rgba(18, 26, 42, 0.58);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-specular);
+      border-radius: 14px;
+      padding: 10px 11px;
+      color: #ffffff;
       cursor: pointer;
       text-align: center;
-      transition: all 0.14s ease;
+      transition: all 0.15s ease;
     }
     .odd-btn:hover {
-      border-color: var(--alpine-green);
-      background: rgba(22, 163, 74, 0.12);
+      border-color: rgba(52, 211, 153, 0.55);
+      background: rgba(34, 197, 94, 0.18);
+      transform: translateY(-1px);
     }
     .odd-btn span {
       display: block;
@@ -808,34 +853,38 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .odd-btn strong {
       font-variant-numeric: tabular-nums;
-      font-size: 1rem;
+      font-size: 1.02rem;
       color: #ffffff;
     }
 
-    /* CONTENT SECTIONS */
+    /* GLASS CONTENT SECTIONS */
     .result-box {
-      background: var(--surface);
-      backdrop-filter: blur(14px);
-      border: 1px solid var(--border);
-      border-radius: 16px;
+      background: var(--glass-bg);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow), var(--glass-specular);
+      border-radius: 22px;
       padding: 20px;
       margin-top: 16px;
     }
     .glass-section {
-      background: rgba(16, 22, 34, 0.9);
-      backdrop-filter: blur(14px);
-      border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px;
+      background: var(--glass-bg-strong);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
+      border: 1px solid var(--glass-border);
+      box-shadow: var(--glass-shadow), var(--glass-specular);
+      border-radius: 20px;
+      padding: 19px;
       margin-bottom: 12px;
     }
     .glass-section h3 {
-      font-size: 0.94rem;
+      font-size: 0.95rem;
       font-weight: 700;
-      color: #f8fafc;
+      color: #ffffff;
       margin-bottom: 11px;
-      padding-bottom: 8px;
-      border-bottom: 1px solid var(--border);
+      padding-bottom: 9px;
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
     }
     .formatted-text {
       font-size: 0.91rem;
@@ -847,39 +896,39 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .formatted-text strong { color: #ffffff; }
 
     .badge-safe {
-      background: rgba(22, 163, 74, 0.16);
+      background: rgba(34, 197, 94, 0.22);
       color: #86efac;
-      border: 1px solid rgba(22, 163, 74, 0.35);
-      padding: 1px 7px;
-      border-radius: 5px;
-      font-size: 0.78rem;
+      border: 1px solid rgba(34, 197, 94, 0.40);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
       font-weight: 600;
     }
     .badge-mid {
-      background: rgba(217, 119, 6, 0.16);
+      background: rgba(245, 158, 11, 0.22);
       color: #fcd34d;
-      border: 1px solid rgba(217, 119, 6, 0.35);
-      padding: 1px 7px;
-      border-radius: 5px;
-      font-size: 0.78rem;
+      border: 1px solid rgba(245, 158, 11, 0.40);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
       font-weight: 600;
     }
     .badge-risk {
-      background: rgba(213, 43, 30, 0.16);
+      background: rgba(239, 68, 68, 0.22);
       color: #fca5a5;
-      border: 1px solid rgba(213, 43, 30, 0.35);
-      padding: 1px 7px;
-      border-radius: 5px;
-      font-size: 0.78rem;
+      border: 1px solid rgba(239, 68, 68, 0.40);
+      padding: 2px 8px;
+      border-radius: 999px;
+      font-size: 0.76rem;
       font-weight: 600;
     }
 
     .bet-pick-card {
-      background: rgba(12, 16, 23, 0.85);
-      border: 1px solid var(--border-strong);
-      border-left: 3px solid var(--alpine-green);
-      border-radius: 11px;
-      padding: 13px 15px;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16);
+      border-radius: 15px;
+      padding: 14px 15px;
       margin-bottom: 10px;
       display: flex;
       justify-content: space-between;
@@ -891,7 +940,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .loader {
       text-align: center;
       padding: 36px 16px;
-      color: var(--muted);
+      color: var(--text-secondary);
       font-size: 0.9rem;
       font-weight: 500;
     }
@@ -909,32 +958,33 @@ HTML_PAGE = r"""<!DOCTYPE html>
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      background: #090d13;
-      border: 1px solid var(--border);
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.14);
       padding: 12px 14px;
-      border-radius: 10px;
+      border-radius: 14px;
       margin-bottom: 8px;
     }
 
-    /* SUBTLE TOAST NOTIFICATION */
+    /* APPLE GLASS TOAST */
     .toast {
       position: fixed;
-      bottom: 20px;
-      right: 20px;
+      bottom: 22px;
+      right: 22px;
       z-index: 200;
-      background: #182030;
+      background: rgba(24, 34, 52, 0.78);
+      backdrop-filter: var(--blur-main);
+      -webkit-backdrop-filter: var(--blur-main);
       color: #ffffff;
-      border: 1px solid var(--border-strong);
-      border-left: 3px solid var(--alpine-green);
-      padding: 11px 16px;
-      border-radius: 10px;
-      font-size: 0.85rem;
+      border: 1px solid rgba(255, 255, 255, 0.24);
+      box-shadow: 0 14px 34px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.3);
+      padding: 11px 18px;
+      border-radius: 999px;
+      font-size: 0.84rem;
       font-weight: 600;
-      box-shadow: 0 12px 30px rgba(0, 0, 0, 0.5);
       opacity: 0;
       transform: translateY(10px);
       pointer-events: none;
-      transition: all 0.2s ease;
+      transition: all 0.22s ease;
     }
     .toast.show {
       opacity: 1;
@@ -944,27 +994,83 @@ HTML_PAGE = r"""<!DOCTYPE html>
     @media (max-width: 600px) {
       .stadium-panorama { height: 185px; }
       .broadcast-header { margin-top: -40px; padding: 0 12px 14px; }
-      .crest-halo { width: 56px; height: 56px; padding: 8px; border-radius: 12px; }
+      .crest-halo { width: 56px; height: 56px; padding: 8px; border-radius: 14px; }
       .b-team-name { font-size: 0.93rem; }
       .matchup-glass { padding: 14px 10px; gap: 8px; }
-      .hero-title { font-size: 1.22rem; }
+      .hero-title { font-size: 1.25rem; }
     }
   </style>
 </head>
 <body>
-  <!-- SWISS ALPS ATMOSPHERIC BACKDROP -->
-  <div class="alpine-canvas">
+  <!-- FULL-SCREEN SWISS ALPS & MATTERHORN BACKDROP -->
+  <div class="alpine-wallpaper">
+    <!-- Multi-layered Swiss Alps Twilight Scene (always rendered immediately, zero external failure) -->
+    <svg class="alpine-svg-scene" viewBox="0 0 1440 900" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="alpineSky" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#091324"/>
+          <stop offset="35%" stop-color="#14294a"/>
+          <stop offset="68%" stop-color="#274773"/>
+          <stop offset="100%" stop-color="#0b1322"/>
+        </linearGradient>
+        <radialGradient id="alpineGlow" cx="34%" cy="32%" r="48%">
+          <stop offset="0%" stop-color="#93c5fd" stop-opacity="0.32"/>
+          <stop offset="55%" stop-color="#60a5fa" stop-opacity="0.10"/>
+          <stop offset="100%" stop-color="#0b1322" stop-opacity="0"/>
+        </radialGradient>
+        <linearGradient id="farRidge" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#35537d" stop-opacity="0.72"/>
+          <stop offset="100%" stop-color="#16253d" stop-opacity="0.92"/>
+        </linearGradient>
+        <linearGradient id="matterhornSun" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.78"/>
+          <stop offset="55%" stop-color="#94a3b8" stop-opacity="0.45"/>
+          <stop offset="100%" stop-color="#334155" stop-opacity="0.75"/>
+        </linearGradient>
+        <linearGradient id="matterhornShadow" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#1e2f4d"/>
+          <stop offset="100%" stop-color="#0c1526"/>
+        </linearGradient>
+        <linearGradient id="valleyMist" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#cbd5e1" stop-opacity="0"/>
+          <stop offset="50%" stop-color="#cbd5e1" stop-opacity="0.20"/>
+          <stop offset="100%" stop-color="#0b1322" stop-opacity="0"/>
+        </linearGradient>
+        <linearGradient id="frontRidge" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#111c2e"/>
+          <stop offset="100%" stop-color="#070c16"/>
+        </linearGradient>
+      </defs>
+
+      <rect width="1440" height="900" fill="url(#alpineSky)"/>
+      <rect width="1440" height="900" fill="url(#alpineGlow)"/>
+
+      <!-- Ferne Berner & Walliser Viertausender -->
+      <polygon points="-40,560 120,390 250,455 410,335 580,430 740,310 910,415 1080,295 1260,395 1480,325 1480,900 -40,900" fill="url(#farRidge)"/>
+
+      <!-- Matterhorn Hauptmassiv (links-zentral) & Jungfrau-Grat (rechts) -->
+      <!-- Schattenseite -->
+      <polygon points="140,640 315,435 435,205 470,222 595,465 760,360 955,235 1130,385 1310,275 1480,420 1480,900 140,900" fill="url(#matterhornShadow)"/>
+      <!-- Schneebedeckte Ostflanke (Lichtseite) -->
+      <polygon points="435,205 472,222 595,465 520,520 452,415 435,205" fill="url(#matterhornSun)"/>
+      <polygon points="955,235 1035,345 975,430 925,355" fill="url(#matterhornSun)" opacity="0.65"/>
+      <polygon points="1310,275 1390,375 1330,455 1280,380" fill="url(#matterhornSun)" opacity="0.58"/>
+
+      <!-- Talnebel zwischen den Bergketten -->
+      <rect x="0" y="430" width="1440" height="190" fill="url(#valleyMist)"/>
+
+      <!-- Vordere Alpenkette -->
+      <polygon points="-40,680 190,520 390,605 630,485 870,590 1120,475 1340,575 1480,515 1480,900 -40,900" fill="url(#frontRidge)"/>
+    </svg>
+
+    <!-- Echtes Schweizer Alpen-Foto als weiche Fototextur darüber -->
     <img
-      class="alpine-photo"
-      src="https://upload.wikimedia.org/wikipedia/commons/thumb/6/60/Matterhorn_from_Domh%C3%BCtte_-_2.jpg/1600px-Matterhorn_from_Domh%C3%BCtte_-_2.jpg"
+      class="alpine-photo-layer"
+      src="https://images.unsplash.com/photo-1531366936337-7c912a4589a7?auto=format&fit=crop&w=1920&q=80"
       alt="Schweizer Alpen"
       onerror="this.style.display='none'"
     />
-    <svg class="alpine-silhouette" viewBox="0 0 1440 440" preserveAspectRatio="none">
-      <polygon points="0,330 160,210 310,275 490,145 670,260 860,120 1050,245 1240,165 1440,255 1440,440 0,440" fill="#111826" fill-opacity="0.72" />
-      <polygon points="0,375 210,270 390,320 580,215 790,310 980,205 1190,295 1440,235 1440,440 0,440" fill="#0c1017" fill-opacity="0.92" />
-    </svg>
-    <div class="alpine-fade"></div>
+    <div class="alpine-atmosphere-scrim"></div>
   </div>
 
   <header>
@@ -972,8 +1078,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="brand">
         <div class="swiss-crest" aria-label="Schweiz">
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
-            <rect x="6.5" y="2.5" width="3" height="11" rx="0.5" fill="#ffffff"/>
-            <rect x="2.5" y="6.5" width="11" height="3" rx="0.5" fill="#ffffff"/>
+            <rect x="6.5" y="2.5" width="3" height="11" rx="0.6" fill="#ffffff"/>
+            <rect x="2.5" y="6.5" width="11" height="3" rx="0.6" fill="#ffffff"/>
           </svg>
         </div>
         <span>Sporttip Match-Center</span>
@@ -984,32 +1090,30 @@ HTML_PAGE = r"""<!DOCTYPE html>
   </header>
 
   <div class="hero-banner">
-    <div class="hero-banner-inner">
-      <div>
-        <h1 class="hero-title">Spielplan &amp; Wettmarkt-Analyse</h1>
-        <p class="hero-subtitle">Bevorstehende Männer-Profi-Spiele mit Sporttip-Märkten, Quotenvergleich und Kader-Check</p>
-      </div>
-    </div>
+    <h1 class="hero-title">Spielplan &amp; Wettmarkt-Analyse</h1>
+    <p class="hero-subtitle">Bevorstehende Männer-Profi-Spiele mit Sporttip-Märkten, Quotenvergleich und Kader-Check</p>
   </div>
 
-  <nav class="nav-tabs">
-    <button class="tab-btn active" onclick="switchTab('spiele', this)">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6l3 4-1.5 4.5h-3L9 10z"/></svg>
-      Spiele &amp; Stadien
-    </button>
-    <button class="tab-btn" onclick="switchTab('kombi', this)">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
-      Kombi-Generator
-    </button>
-    <button class="tab-btn" onclick="switchTab('value', this)">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
-      Quoten-Value
-    </button>
-    <button class="tab-btn" onclick="switchTab('merkzettel', this)">
-      <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
-      Merkzettel <span class="tab-count" id="slipCount">0</span>
-    </button>
-  </nav>
+  <div class="nav-wrap">
+    <nav class="nav-tabs">
+      <button class="tab-btn active" onclick="switchTab('spiele', this)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><path d="M12 6l3 4-1.5 4.5h-3L9 10z"/></svg>
+        Spiele &amp; Stadien
+      </button>
+      <button class="tab-btn" onclick="switchTab('kombi', this)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M7 8h10M7 12h10M7 16h6"/></svg>
+        Kombi-Generator
+      </button>
+      <button class="tab-btn" onclick="switchTab('value', this)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+        Quoten-Value
+      </button>
+      <button class="tab-btn" onclick="switchTab('merkzettel', this)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
+        Merkzettel <span class="tab-count" id="slipCount">0</span>
+      </button>
+    </nav>
+  </div>
 
   <main>
     <!-- TAB 1: SPIELE & ANALYSE -->
@@ -1051,7 +1155,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
 
       <div id="matchesContainer" class="matches-grid">
-        <div class="loader">Lade bevorstehende Spiele...</div>
+        <div class="loader">Lade bevorstehende Partien...</div>
       </div>
     </section>
 
@@ -1099,7 +1203,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
           <button class="btn btn-secondary btn-sm" onclick="clearSlip()">Alle entfernen</button>
         </div>
         <div id="slipItems"></div>
-        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:14px; padding-top:14px; border-top:1px solid var(--border);">
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:14px; padding-top:14px; border-top:1px solid rgba(255,255,255,0.12);">
           <div>
             <label>Einsatz (CHF)</label>
             <input type="number" id="stakeInput" value="20" min="1" oninput="renderSlip()" />
@@ -1113,7 +1217,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </section>
   </main>
 
-  <!-- FULLSCREEN STADIUM MATCH-CENTER OVERLAY -->
+  <!-- FULLSCREEN APPLE GLASS MATCH-CENTER OVERLAY -->
   <div id="analyseModal" class="modal-overlay">
     <div class="fullscreen-stadium-backdrop" id="fullscreenBackdrop">
       <img id="backdropImg" src="" alt="" />
@@ -1122,7 +1226,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <div class="match-center-shell" id="modalCard"></div>
   </div>
 
-  <!-- TOAST NOTIFICATION -->
+  <!-- APPLE GLASS TOAST -->
   <div id="toast" class="toast">Zum Merkzettel hinzugefügt</div>
 
   <script>
@@ -1130,25 +1234,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
     let toastTimer = null;
     let betSlip = JSON.parse(localStorage.getItem("sporttip_slip") || "[]");
 
-    // Schweizer Alpen-Panorama bei Dämmerung als ruhiger Fallback ohne Stadionfoto
+    // Schweizer Alpen-Panorama bei Dämmerung als Fallback ohne Stadionfoto
     const DEFAULT_STADIUM_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1440 520">
         <defs>
           <linearGradient id="sky" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#172033"/>
-            <stop offset="55%" stop-color="#101724"/>
-            <stop offset="100%" stop-color="#0c1017"/>
+            <stop offset="0%" stop-color="#11223d"/>
+            <stop offset="55%" stop-color="#1f3b63"/>
+            <stop offset="100%" stop-color="#0d1523"/>
           </linearGradient>
-          <linearGradient id="snow" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#e2e8f0" stop-opacity="0.24"/>
-            <stop offset="100%" stop-color="#1e293b" stop-opacity="0.05"/>
+          <linearGradient id="snow" x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stop-color="#f1f5f9" stop-opacity="0.72"/>
+            <stop offset="100%" stop-color="#64748b" stop-opacity="0.45"/>
           </linearGradient>
         </defs>
         <rect width="1440" height="520" fill="url(#sky)"/>
-        <polygon points="0,380 180,220 340,295 540,120 740,275 940,105 1140,255 1310,175 1440,265 1440,520 0,520" fill="#162032"/>
-        <polygon points="540,120 605,172 562,186 525,165 495,180" fill="url(#snow)"/>
-        <polygon points="940,105 1012,162 965,176 922,155 885,172" fill="url(#snow)"/>
-        <polygon points="0,425 240,290 450,350 660,235 880,340 1110,225 1330,320 1440,280 1440,520 0,520" fill="#0f1520"/>
+        <polygon points="0,390 190,220 350,295 510,115 690,280 910,130 1130,265 1310,180 1440,265 1440,520 0,520" fill="#172742"/>
+        <polygon points="510,115 548,132 690,280 595,335 525,255" fill="url(#snow)"/>
+        <polygon points="910,130 985,220 935,285 885,225" fill="url(#snow)" opacity="0.65"/>
+        <polygon points="0,435 240,295 450,355 660,245 880,345 1110,235 1330,325 1440,285 1440,520 0,520" fill="#0d1523"/>
       </svg>
     `);
 
@@ -1271,8 +1375,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         json.matches.forEach(m => {
           const card = document.createElement("div");
           card.className = "match-card";
-          card.style.setProperty("--club-home", m.home_color || "#d52b1e");
-          card.style.setProperty("--club-away", m.away_color || "#334155");
 
           const stadiumLabel = m.venue_name
             ? `${escapeHtml(m.venue_name)}${m.venue_city ? " · " + escapeHtml(m.venue_city) : ""}`
