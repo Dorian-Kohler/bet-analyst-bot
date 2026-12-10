@@ -669,8 +669,10 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
         if now - ts < ttl:
             return data
 
+    # Wikipedia/Wikimedia verlangt einen eindeutigen Bot-User-Agent (Browser-UAs werden von Server-IPs blockiert).
+    # ESPN bekommt seinen Browser-Header separat in _fetch_espn_scoreboard.
     req_headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.6; +https://bet-analyst-bot-84mc.onrender.com)",
         "Accept": "application/json",
     }
     if headers:
@@ -982,6 +984,45 @@ def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_te
     )
     blocked_words = ("logo", "crest", "badge", "escudo", "wappen", "kit", "jersey", "flag", "map", ".svg")
 
+    # Stufe 1: Stadion-Artikel direkt per Titel abfragen (zuverlässigster Weg)
+    if not image_url:
+        direct_titles = []
+        for cand in (final_name, known_st[0] if known_st else ""):
+            if cand and not cand.startswith("Heimstadion ") and cand not in direct_titles:
+                direct_titles.append(cand)
+        for title in direct_titles:
+            for wiki_host in ("en.wikipedia.org", "de.wikipedia.org"):
+                res = cached_get(
+                    f"https://{wiki_host}/w/api.php",
+                    params={
+                        "action": "query",
+                        "titles": title,
+                        "redirects": "1",
+                        "prop": "pageimages",
+                        "piprop": "thumbnail",
+                        "pithumbsize": "1280",
+                        "format": "json",
+                    },
+                    ttl=86400,
+                )
+                pages = res.get("query", {}).get("pages", {}) if isinstance(res, dict) else {}
+                for page in pages.values():
+                    t_obj = page.get("thumbnail", {})
+                    thumb = t_obj.get("source", "")
+                    w = t_obj.get("width", 0)
+                    h = t_obj.get("height", 0)
+                    if not thumb or any(bw in thumb.lower() for bw in blocked_words):
+                        continue
+                    if w and h and (w / max(h, 1)) < 1.15:
+                        continue
+                    image_url = thumb
+                    break
+                if image_url:
+                    break
+            if image_url:
+                break
+
+    # Stufe 2: Breite Wikipedia-Suche als Fallback
     if not image_url:
         search_queries = []
         if final_name and not final_name.startswith("Heimstadion "):
@@ -1028,6 +1069,39 @@ def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_te
 
             if image_url:
                 break
+
+    # Stufe 3: Wikimedia Commons Dateisuche (Querformat-Foto des Stadions)
+    if not image_url and final_name and not final_name.startswith("Heimstadion "):
+        commons = cached_get(
+            "https://commons.wikimedia.org/w/api.php",
+            params={
+                "action": "query",
+                "generator": "search",
+                "gsrnamespace": "6",
+                "gsrsearch": f'"{final_name}"',
+                "gsrlimit": "8",
+                "prop": "imageinfo",
+                "iiprop": "url|size",
+                "iiurlwidth": "1280",
+                "format": "json",
+            },
+            ttl=86400,
+        )
+        c_pages = commons.get("query", {}).get("pages", {}) if isinstance(commons, dict) else {}
+        for page in sorted(c_pages.values(), key=lambda x: x.get("index", 99)):
+            title_l = page.get("title", "").lower()
+            if any(bw in title_l for bw in blocked_words) or not title_l.endswith((".jpg", ".jpeg", ".png", ".webp")):
+                continue
+            ii = (page.get("imageinfo") or [{}])[0]
+            thumb = ii.get("thumburl") or ii.get("url") or ""
+            w = ii.get("thumbwidth") or ii.get("width") or 0
+            h = ii.get("thumbheight") or ii.get("height") or 0
+            if thumb and w and h and (w / max(h, 1)) >= 1.2:
+                image_url = thumb
+                break
+
+    if not image_url:
+        print(f"[Stadionbild] Kein Bild gefunden für '{final_name}' ({home_team})")
 
     return {
         "name": final_name,
@@ -1477,12 +1551,11 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
             if g_date in target_dates:
                 add_game(g)
 
-    # 1. Gewünschte Tage laden
+    # Nur die gewünschten Tage laden (kein automatisches Auffüllen mit morgen,
+    # sonst landen Spiele von morgen im Reiter "Heute")
     load_for_offsets(days_offsets)
-
-    # 2. Falls heute nichts mehr offen ist, automatisch auf die nächsten 2 Tage erweitern
-    if not combined and days_offsets == [0]:
-        load_for_offsets([1, 2])
+    if not combined:
+        print(f"[Match-Fetch] Keine Spiele für Tage {days_offsets} gefunden – siehe [HTTP ...]-Zeilen oben.")
 
     combined.sort(key=lambda x: x["timestamp"])
     _enrich_missing_logos_fast(combined)
