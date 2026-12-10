@@ -10,6 +10,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 import requests
+from requests.adapters import HTTPAdapter
 import discord
 from discord.ext import commands
 from dotenv import load_dotenv
@@ -42,8 +43,15 @@ bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 ESPN_STANDINGS_BASE = "https://site.api.espn.com/apis/v2/sports/soccer"
 
-# Speicher-Cache (10 Minuten)
+# Persistent HTTP Session mit Connection Pooling
+HTTP_SESSION = requests.Session()
+HTTP_ADAPTER = HTTPAdapter(pool_connections=16, pool_maxsize=16)
+HTTP_SESSION.mount("https://", HTTP_ADAPTER)
+HTTP_SESSION.mount("http://", HTTP_ADAPTER)
+
+# Speicher-Cache (10 Minuten Standard, 24h für Logos & Stadien)
 API_CACHE = {}
+TEAM_BRANDING_CACHE = {}
 CACHE_TTL_SECONDS = 600
 
 # Ausschliesslich verifizierte MÄNNER-Profi-Ligen (ESPN-Slug -> (Deutscher Titel, Odds-API-Key))
@@ -118,6 +126,19 @@ ODDS_SPORT_TITLE_DE = {
     "soccer_argentina_primera_division": "Argentinien – Liga Profesional",
 }
 
+PRIORITY_ODDS_LEAGUES = (
+    "upcoming",
+    "soccer_uefa_champs_league",
+    "soccer_uefa_europa_league",
+    "soccer_uefa_europa_conference_league",
+    "soccer_switzerland_superleague",
+    "soccer_germany_bundesliga",
+    "soccer_epl",
+    "soccer_spain_la_liga",
+    "soccer_italy_serie_a",
+    "soccer_france_ligue_one",
+)
+
 # Deutsche Teamnamen (wie auf Sporttip Schweiz angezeigt)
 TEAM_NAME_DE = {
     # Schweiz
@@ -137,6 +158,7 @@ TEAM_NAME_DE = {
     "Sion": "FC Sion",
     "Winterthur": "FC Winterthur",
     "Yverdon": "Yverdon-Sport FC",
+    "FC Thun": "FC Thun",
     # Deutschland
     "Bayern Munich": "FC Bayern München",
     "Bayer Leverkusen": "Bayer 04 Leverkusen",
@@ -184,6 +206,7 @@ TEAM_NAME_DE = {
     "Manchester United": "Manchester United",
     "Aston Villa": "Aston Villa",
     "Crystal Palace": "Crystal Palace",
+    "Sunderland": "AFC Sunderland",
     # Italien
     "Internazionale": "Inter Mailand",
     "Inter": "Inter Mailand",
@@ -259,6 +282,7 @@ TEAM_NAME_DE = {
     "Fenerbahce": "Fenerbahçe Istanbul",
     "Besiktas": "Beşiktaş Istanbul",
     "FC Copenhagen": "FC Kopenhagen",
+    "F.C. København": "FC Kopenhagen",
     "FC Midtjylland": "FC Midtjylland",
     "Malmo FF": "Malmö FF",
     "Bodo/Glimt": "FK Bodø/Glimt",
@@ -281,9 +305,11 @@ TEAM_NAME_DE = {
     "Rangers": "Glasgow Rangers",
     "Viking": "Viking Stavanger",
     "Viking FK": "Viking Stavanger",
+    "Kairat Almaty": "FK Qairat Almaty",
+    "FC Kairat": "FK Qairat Almaty",
 }
 
-# Bekannte Heimstadien (Fallback wenn Spiel über Odds API geladen wird)
+# Bekannte Heimstadien & Kapazitäten
 TEAM_STADIUMS = {
     "FC Basel": ("St. Jakob-Park", "Basel", "38512"),
     "FC Zürich": ("Stadion Letzigrund", "Zürich", "26104"),
@@ -296,27 +322,56 @@ TEAM_STADIUMS = {
     "FC Sion": ("Stade de Tourbillon", "Sitten", "14283"),
     "FC Winterthur": ("Stadion Schützenwiese", "Winterthur", "8700"),
     "FC Lausanne-Sport": ("Stade de la Tuilière", "Lausanne", "12544"),
+    "FC Thun": ("Stockhorn Arena", "Thun", "10014"),
     "FC Bayern München": ("Allianz Arena", "München", "75024"),
     "Borussia Dortmund": ("Signal Iduna Park", "Dortmund", "81365"),
     "Bayer 04 Leverkusen": ("BayArena", "Leverkusen", "30210"),
     "RB Leipzig": ("Red Bull Arena Leipzig", "Leipzig", "47069"),
     "VfB Stuttgart": ("MHPArena", "Stuttgart", "60058"),
     "Eintracht Frankfurt": ("Deutsche Bank Park", "Frankfurt", "58000"),
+    "TSG 1899 Hoffenheim": ("PreZero Arena", "Sinsheim", "30150"),
+    "SC Freiburg": ("Europa-Park Stadion", "Freiburg", "34700"),
     "FC Arsenal": ("Emirates Stadium", "London", "60704"),
     "FC Liverpool": ("Anfield", "Liverpool", "61276"),
     "Manchester City": ("Etihad Stadium", "Manchester", "53400"),
     "Manchester United": ("Old Trafford", "Manchester", "74310"),
     "FC Chelsea": ("Stamford Bridge", "London", "40341"),
     "Tottenham Hotspur": ("Tottenham Hotspur Stadium", "London", "62850"),
+    "Newcastle United": ("St James' Park", "Newcastle", "52305"),
+    "Aston Villa": ("Villa Park", "Birmingham", "42657"),
+    "Brighton & Hove Albion": ("American Express Stadium", "Brighton", "31876"),
+    "AFC Bournemouth": ("Vitality Stadium", "Bournemouth", "11307"),
     "Real Madrid": ("Santiago Bernabéu", "Madrid", "81044"),
     "FC Barcelona": ("Camp Nou", "Barcelona", "99354"),
     "Atlético Madrid": ("Metropolitano Stadium", "Madrid", "70460"),
+    "Real Sociedad San Sebastián": ("Reale Arena", "San Sebastián", "39313"),
+    "FC Getafe": ("Coliseum Alfonso Pérez", "Getafe", "16500"),
     "Inter Mailand": ("San Siro", "Mailand", "75817"),
     "AC Mailand": ("San Siro", "Mailand", "75817"),
     "Juventus Turin": ("Allianz Stadium", "Turin", "41507"),
     "SSC Neapel": ("Stadio Diego Armando Maradona", "Neapel", "54726"),
     "AS Rom": ("Stadio Olimpico", "Rom", "70634"),
     "Paris Saint-Germain": ("Parc des Princes", "Paris", "47929"),
+    "Olympique Marseille": ("Stade Vélodrome", "Marseille", "67394"),
+    "Olympique Lyon": ("Groupama Stadium", "Lyon", "59186"),
+    "Stade Rennes": ("Roazhon Park", "Rennes", "29778"),
+    "Ajax Amsterdam": ("Johan Cruyff Arena", "Amsterdam", "55865"),
+    "PSV Eindhoven": ("Philips Stadion", "Eindhoven", "35000"),
+    "Feyenoord Rotterdam": ("De Kuip", "Rotterdam", "47500"),
+    "AZ Alkmaar": ("AFAS Stadion", "Alkmaar", "19478"),
+    "Benfica Lissabon": ("Estádio da Luz", "Lissabon", "64642"),
+    "FC Porto": ("Estádio do Dragão", "Porto", "50033"),
+    "Sporting Lissabon": ("Estádio José Alvalade", "Lissabon", "50095"),
+    "FC Brügge": ("Jan Breydel Stadium", "Brügge", "29042"),
+    "RSC Anderlecht": ("Lotto Park", "Brüssel", "21500"),
+    "Celtic Glasgow": ("Celtic Park", "Glasgow", "60411"),
+    "Glasgow Rangers": ("Ibrox Stadium", "Glasgow", "50817"),
+    "FC Red Bull Salzburg": ("Red Bull Arena Salzburg", "Salzburg", "30188"),
+    "SK Sturm Graz": ("Merkur Arena", "Graz", "16364"),
+    "FC Kopenhagen": ("Parken Stadium", "Kopenhagen", "38065"),
+    "Galatasaray Istanbul": ("RAMS Park", "Istanbul", "52280"),
+    "Fenerbahçe Istanbul": ("Şükrü Saracoğlu Stadium", "Istanbul", "47834"),
+    "Al-Faisaly KSA FC": ("Al Majma'ah Sports City", "Al Majma'ah", "7000"),
 }
 
 FILTER_ALIASES = {
@@ -431,23 +486,29 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
             return data
 
     req_headers = {
-        "User-Agent": "SporttipAnalystApp/2.0 (https://bet-analyst-bot-84mc.onrender.com)",
+        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.1; +https://bet-analyst-bot-84mc.onrender.com)",
         "Accept": "application/json",
-        "Connection": "close",
     }
     if headers:
         req_headers.update(headers)
 
-    try:
-        response = requests.get(url, headers=req_headers, params=params, timeout=6)
-        if response.status_code != 200:
+    for attempt in range(2):
+        try:
+            response = HTTP_SESSION.get(url, headers=req_headers, params=params, timeout=10)
+            if response.status_code == 429:
+                time.sleep(0.6)
+                continue
+            if response.status_code != 200:
+                return {}
+            data = response.json()
+            if data:
+                API_CACHE[cache_key] = (now, data)
+            return data
+        except Exception:
+            if attempt == 0:
+                time.sleep(0.35)
+                continue
             return {}
-        data = response.json()
-        if data:
-            API_CACHE[cache_key] = (now, data)
-        return data
-    except Exception:
-        return {}
 
 
 def safe_field_text(text: str, max_len: int = 1015) -> str:
@@ -584,14 +645,172 @@ def _clean_hex_color(raw_color: str, fallback: str = "#e11d48") -> str:
     return fallback
 
 
+def _team_dedup_token(name: str) -> str:
+    """Normalisiert Teamnamen für saubere Deduplizierung zwischen ESPN und Odds API."""
+    low = (name or "").lower()
+    low = low.replace("ø", "o").replace("ö", "o").replace("ü", "u").replace("ä", "a").replace("ß", "ss")
+    low = re.sub(r"[^a-z0-9\s]", " ", low)
+    stop = {"fc", "cf", "sc", "ac", "as", "bsc", "fk", "sk", "ksa", "kv", "vv", "nk", "rsc", "osc", "ogc", "rc", "cd", "rcd", "ca", "us", "ss", "ssc", "1", "1893", "1899", "1907", "1846", "04", "05"}
+    parts = [p for p in low.split() if p not in stop and len(p) >= 3]
+    return parts[0] if parts else low.strip()
+
+
 # ==============================================================================
-# DATENQUELLEN: ESPN MÄNNER-LIGEN (PARALLEL) + THE ODDS API + STADION-BILDER
+# LOGO & STADION-MEDIA ENGINE (QUERFORMAT-GEPRÜFT)
 # ==============================================================================
 
-def _fetch_single_espn_league(slug: str, date_yyyymmdd: str) -> list[dict]:
-    """Fragt exakt EINE verifizierte Männer-Liga bei ESPN ab (inkl. Logos, Farben & Stadion)."""
+def _register_team_branding(raw_name: str, de_name: str, logo: str, color: str):
+    if not logo:
+        return
+    for n in (raw_name, de_name):
+        if n:
+            TEAM_BRANDING_CACHE[n.lower().strip()] = (logo, color)
+            tok = _team_dedup_token(n)
+            if tok and len(tok) >= 4 and tok not in TEAM_BRANDING_CACHE:
+                TEAM_BRANDING_CACHE[tok] = (logo, color)
+
+
+def _resolve_team_logo_and_color(raw_name: str, de_name: str, existing_logo: str = "", existing_color: str = "#e11d48", allow_wiki: bool = True) -> tuple[str, str]:
+    """Findet Vereinswappen + Klubfarbe (ESPN-Cache -> Wikipedia Fallback)."""
+    if existing_logo:
+        _register_team_branding(raw_name, de_name, existing_logo, existing_color)
+        return existing_logo, existing_color
+
+    for candidate in (raw_name, de_name):
+        if not candidate:
+            continue
+        c_low = candidate.lower().strip()
+        if c_low in TEAM_BRANDING_CACHE:
+            return TEAM_BRANDING_CACHE[c_low]
+        tok = _team_dedup_token(candidate)
+        if tok in TEAM_BRANDING_CACHE:
+            return TEAM_BRANDING_CACHE[tok]
+
+    if not allow_wiki:
+        return "", existing_color
+
+    clean_base = re.sub(r"\bKSA\b", "", raw_name, flags=re.IGNORECASE).strip()
+    bad_img_words = ("stadium", "arena", "map", "flag", "location", "kit", "jersey", "manager", "player")
+
+    wiki_res = cached_get(
+        "https://en.wikipedia.org/w/api.php",
+        params={
+            "action": "query",
+            "generator": "search",
+            "gsrsearch": f"{clean_base} football club",
+            "gsrlimit": "3",
+            "prop": "pageimages",
+            "pithumbsize": "320",
+            "format": "json",
+        },
+        ttl=86400,
+    )
+    pages = wiki_res.get("query", {}).get("pages", {}) if isinstance(wiki_res, dict) else {}
+    for page in sorted(pages.values(), key=lambda x: x.get("index", 99)):
+        thumb_obj = page.get("thumbnail", {})
+        thumb = thumb_obj.get("source", "")
+        w = thumb_obj.get("width", 0)
+        h = thumb_obj.get("height", 0)
+        if not thumb:
+            continue
+        low_t = thumb.lower()
+        if any(bw in low_t for bw in bad_img_words):
+            continue
+        if w and h and (w / max(h, 1)) > 1.45:
+            continue
+        _register_team_branding(raw_name, de_name, thumb, existing_color)
+        return thumb, existing_color
+
+    return "", existing_color
+
+
+def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_team: str, espn_venue: dict = None) -> dict:
+    """Sucht ein echtes QUERFORMAT-Stadionfoto (niemals ein Vereinswappen) + Name, Stadt & Kapazität."""
+    v_obj = espn_venue if isinstance(espn_venue, dict) else {}
+    known_st = TEAM_STADIUMS.get(home_team) or TEAM_STADIUMS.get(raw_home)
+
+    final_name = v_obj.get("fullName") or venue_name or (known_st[0] if known_st else f"Heimstadion {home_team}")
+    addr = v_obj.get("address") if isinstance(v_obj.get("address"), dict) else {}
+    final_city = addr.get("city") or venue_city or (known_st[1] if known_st else "")
+    capacity = v_obj.get("capacity") or (known_st[2] if known_st else "")
+
+    image_url = ""
+    espn_imgs = v_obj.get("images") or []
+    if isinstance(espn_imgs, list) and espn_imgs:
+        image_url = espn_imgs[0].get("href", "")
+
+    stadium_keywords = (
+        "stadium", "arena", "park", "stadion", "field", "ground", "camp",
+        "bernabeu", "trafford", "anfield", "san siro", "stade", "estadio",
+        "estádio", "stadio", "giuseppe meazza", "wankdorf", "letzigrund",
+        "maradona", "olimpico", "princes", "metropolitano", "bridge", "dome",
+        "sports city", "velodrome", "kuip", "luz", "dragao", "alvalade", "ibrox"
+    )
+    blocked_words = ("logo", "crest", "badge", "escudo", "wappen", "kit", "jersey", "flag", "map", ".svg")
+
+    if not image_url:
+        search_queries = []
+        if final_name and not final_name.startswith("Heimstadion "):
+            search_queries.append(final_name)
+        if raw_home:
+            clean_h = re.sub(r"\bKSA\b", "", raw_home, flags=re.IGNORECASE).strip()
+            search_queries.append(f"{clean_h} stadium")
+
+        for sq in search_queries:
+            wiki_res = cached_get(
+                "https://en.wikipedia.org/w/api.php",
+                params={
+                    "action": "query",
+                    "generator": "search",
+                    "gsrsearch": sq,
+                    "gsrlimit": "6",
+                    "prop": "pageimages",
+                    "pithumbsize": "1280",
+                    "format": "json",
+                },
+                ttl=86400,
+            )
+            pages = wiki_res.get("query", {}).get("pages", {}) if isinstance(wiki_res, dict) else {}
+            ordered_pages = sorted(pages.values(), key=lambda x: x.get("index", 99))
+
+            for page in ordered_pages:
+                title_l = page.get("title", "").lower()
+                thumb_obj = page.get("thumbnail", {})
+                thumb = thumb_obj.get("source", "")
+                w = thumb_obj.get("width", 0)
+                h = thumb_obj.get("height", 0)
+                if not thumb:
+                    continue
+                low_url = thumb.lower()
+                if any(bw in low_url for bw in blocked_words):
+                    continue
+                if w and h and (w / max(h, 1)) < 1.2:
+                    continue
+                if any(kw in title_l for kw in stadium_keywords):
+                    image_url = thumb
+                    if final_name.startswith("Heimstadion "):
+                        final_name = page.get("title", final_name)
+                    break
+
+            if image_url:
+                break
+
+    return {
+        "name": final_name,
+        "city": final_city,
+        "capacity": str(capacity) if capacity else "",
+        "image_url": image_url,
+    }
+
+
+# ==============================================================================
+# DATENQUELLEN: ESPN MÄNNER-LIGEN (DATUMSBEREICH) + THE ODDS API
+# ==============================================================================
+
+def _fetch_single_espn_league_range(slug: str, date_range_str: str) -> list[dict]:
+    """Fragt exakt EINE verifizierte Männer-Liga für einen Datumsbereich bei ESPN ab."""
     league_title, odds_key = ESPN_MENS_LEAGUES[slug]
-    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", params={"dates": date_yyyymmdd})
+    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", params={"dates": date_range_str, "limit": "100"})
     events = data.get("events", []) if isinstance(data, dict) else []
     if not events:
         return []
@@ -633,6 +852,13 @@ def _fetch_single_espn_league(slug: str, date_yyyymmdd: str) -> list[dict]:
 
         de_home = to_german_team_name(raw_home)
         de_away = to_german_team_name(raw_away)
+        h_logo = _extract_team_logo(h_team_obj)
+        a_logo = _extract_team_logo(a_team_obj)
+        h_col = _clean_hex_color(h_team_obj.get("color"), "#e11d48")
+        a_col = _clean_hex_color(a_team_obj.get("color"), "#3b82f6")
+
+        _register_team_branding(raw_home, de_home, h_logo, h_col)
+        _register_team_branding(raw_away, de_away, a_logo, a_col)
 
         venue = comp.get("venue") or {}
         venue_name = venue.get("fullName", "")
@@ -666,10 +892,10 @@ def _fetch_single_espn_league(slug: str, date_yyyymmdd: str) -> list[dict]:
             "raw_away": raw_away,
             "home_team": de_home,
             "away_team": de_away,
-            "home_logo": _extract_team_logo(h_team_obj),
-            "away_logo": _extract_team_logo(a_team_obj),
-            "home_color": _clean_hex_color(h_team_obj.get("color"), "#e11d48"),
-            "away_color": _clean_hex_color(a_team_obj.get("color"), "#3b82f6"),
+            "home_logo": h_logo,
+            "away_logo": a_logo,
+            "home_color": h_col,
+            "away_color": a_col,
             "venue_name": venue_name,
             "venue_city": venue_city,
             "timestamp": ts,
@@ -704,10 +930,25 @@ def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
 
 
 def _fetch_mens_games_from_odds_api() -> list[dict]:
-    """Holt zusätzliche bevorstehende Männer-Fussballspiele direkt aus The Odds API."""
-    raw_games = fetch_odds_for_sport("upcoming", "h2h")
+    """Holt bevorstehende Männer-Fussballspiele parallel aus den Top-Ligen & Upcoming von The Odds API."""
+    raw_games = []
+    with ThreadPoolExecutor(max_workers=8) as executor:
+        futures = [executor.submit(fetch_odds_for_sport, sk, "h2h") for sk in PRIORITY_ODDS_LEAGUES]
+        for f in as_completed(futures):
+            try:
+                raw_games.extend(f.result())
+            except Exception:
+                continue
+
     results = []
+    seen_ids = set()
     for og in raw_games:
+        g_id = og.get("id", "")
+        if g_id and g_id in seen_ids:
+            continue
+        if g_id:
+            seen_ids.add(g_id)
+
         s_key = str(og.get("sport_key", ""))
         s_title = str(og.get("sport_title", "Fussball"))
         if not s_key.startswith("soccer_"):
@@ -728,6 +969,9 @@ def _fetch_mens_games_from_odds_api() -> list[dict]:
         if de_home in TEAM_STADIUMS:
             v_name, v_city, _ = TEAM_STADIUMS[de_home]
 
+        h_logo, h_col = _resolve_team_logo_and_color(raw_home, de_home, "", "#e11d48", allow_wiki=False)
+        a_logo, a_col = _resolve_team_logo_and_color(raw_away, de_away, "", "#3b82f6", allow_wiki=False)
+
         results.append({
             "source": "odds_api",
             "event_id": "",
@@ -738,10 +982,10 @@ def _fetch_mens_games_from_odds_api() -> list[dict]:
             "raw_away": raw_away,
             "home_team": de_home,
             "away_team": de_away,
-            "home_logo": "",
-            "away_logo": "",
-            "home_color": "#e11d48",
-            "away_color": "#3b82f6",
+            "home_logo": h_logo,
+            "away_logo": a_logo,
+            "home_color": h_col,
+            "away_color": a_col,
             "venue_name": v_name,
             "venue_city": v_city,
             "timestamp": ts,
@@ -754,40 +998,70 @@ def _fetch_mens_games_from_odds_api() -> list[dict]:
     return results
 
 
+def _enrich_missing_logos_fast(games: list[dict]) -> None:
+    """Ergänzt fehlende Logos für maximal 12 Spiele schnell per Wikipedia-Cache."""
+    missing = [g for g in games if not g.get("home_logo") or not g.get("away_logo")]
+    if not missing:
+        return
+
+    def fill_one(g):
+        if not g.get("home_logo"):
+            logo, col = _resolve_team_logo_and_color(g["raw_home"], g["home_team"], "", g.get("home_color", "#e11d48"), allow_wiki=True)
+            g["home_logo"] = logo
+            g["home_color"] = col
+        if not g.get("away_logo"):
+            logo, col = _resolve_team_logo_and_color(g["raw_away"], g["away_team"], "", g.get("away_color", "#3b82f6"), allow_wiki=True)
+            g["away_logo"] = logo
+            g["away_color"] = col
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        list(ex.map(fill_one, missing[:12]))
+
+
 def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
-    """Ruft Männer-Ligen auf ESPN parallel ab + ergänzt Spiele aus The Odds API."""
+    """Kombiniert alle 35 ESPN-Männer-Ligen + The Odds API Top-Ligen ohne Duplikate."""
+    now_swiss = datetime.now(SWISS_TZ)
+    target_dates = {(now_swiss + timedelta(days=o)).date() for o in days_offsets}
+
+    # Datumsbereich inkl. +1 Tag Puffer wegen ESPN-Zeitzonen-Versatz
+    min_dt = now_swiss + timedelta(days=min(days_offsets))
+    max_dt = now_swiss + timedelta(days=max(days_offsets) + 1)
+    date_range_str = f"{min_dt.strftime('%Y%m%d')}-{max_dt.strftime('%Y%m%d')}"
+
     combined = []
     seen = set()
 
-    tasks = []
-    with ThreadPoolExecutor(max_workers=25) as executor:
-        for offset in days_offsets:
-            dt = datetime.now(SWISS_TZ) + timedelta(days=offset)
-            d_str = dt.strftime("%Y%m%d")
-            for slug in ESPN_MENS_LEAGUES:
-                tasks.append(executor.submit(_fetch_single_espn_league, slug, d_str))
-
-        for future in as_completed(tasks):
+    # 1. ESPN-Ligen mit moderater Parallelität abfragen (verhindert Rate-Limit-Abbrüche)
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        futures = [
+            executor.submit(_fetch_single_espn_league_range, slug, date_range_str)
+            for slug in ESPN_MENS_LEAGUES
+        ]
+        for future in as_completed(futures):
             try:
-                games = future.result()
-                for g in games:
-                    key = f"{g['home_team'].lower()}_{g['away_team'].lower()}_{g['timestamp'] // 3600}"
+                for g in future.result():
+                    g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
+                    if g_date not in target_dates:
+                        continue
+                    key = f"{_team_dedup_token(g['raw_home'])}_{_team_dedup_token(g['raw_away'])}_{g['timestamp'] // 7200}"
                     if key not in seen:
                         seen.add(key)
                         combined.append(g)
             except Exception:
                 continue
 
-    max_ts = int((datetime.now(SWISS_TZ) + timedelta(days=max(days_offsets) + 1)).timestamp())
+    # 2. Ergänze Spiele aus The Odds API (Top-Ligen + Upcoming)
     for g in _fetch_mens_games_from_odds_api():
-        if g["timestamp"] > max_ts:
+        g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
+        if g_date not in target_dates:
             continue
-        key = f"{g['home_team'].lower()}_{g['away_team'].lower()}_{g['timestamp'] // 3600}"
+        key = f"{_team_dedup_token(g['raw_home'])}_{_team_dedup_token(g['raw_away'])}_{g['timestamp'] // 7200}"
         if key not in seen:
             seen.add(key)
             combined.append(g)
 
     combined.sort(key=lambda x: x["timestamp"])
+    _enrich_missing_logos_fast(combined)
     return combined
 
 
@@ -859,104 +1133,6 @@ def fetch_espn_match_details(slug: str, event_id: str) -> dict:
 
     venue_info = data.get("gameInfo", {}).get("venue", {})
     return {"rosters": rosters, "injuries": injuries, "venue": venue_info}
-
-
-def _fetch_wiki_team_logo(raw_name: str) -> str:
-    """Holt ein Vereinswappen über Wikipedia, falls das Spiel nicht über ESPN kam."""
-    if not raw_name:
-        return ""
-    wiki_res = cached_get(
-        "https://en.wikipedia.org/w/api.php",
-        params={
-            "action": "query",
-            "generator": "search",
-            "gsrsearch": f"{raw_name} football club",
-            "gsrlimit": "2",
-            "prop": "pageimages",
-            "pithumbsize": "300",
-            "format": "json",
-        },
-        ttl=86400,
-    )
-    pages = wiki_res.get("query", {}).get("pages", {}) if isinstance(wiki_res, dict) else {}
-    for page in sorted(pages.values(), key=lambda x: x.get("index", 99)):
-        thumb = page.get("thumbnail", {}).get("source", "")
-        if thumb:
-            return thumb
-    return ""
-
-
-def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_team: str, espn_venue: dict = None) -> dict:
-    """Sucht ein echtes Stadion-Foto (ESPN -> Stadion-Lexikon -> Top-5 Wikipedia) sowie Name, Stadt & Kapazität."""
-    v_obj = espn_venue if isinstance(espn_venue, dict) else {}
-    known_st = TEAM_STADIUMS.get(home_team) or TEAM_STADIUMS.get(raw_home)
-
-    final_name = v_obj.get("fullName") or venue_name or (known_st[0] if known_st else f"Heimstadion {home_team}")
-    addr = v_obj.get("address") if isinstance(v_obj.get("address"), dict) else {}
-    final_city = addr.get("city") or venue_city or (known_st[1] if known_st else "")
-    capacity = v_obj.get("capacity") or (known_st[2] if known_st else "")
-
-    image_url = ""
-    espn_imgs = v_obj.get("images") or []
-    if isinstance(espn_imgs, list) and espn_imgs:
-        image_url = espn_imgs[0].get("href", "")
-
-    stadium_keywords = (
-        "stadium", "arena", "park", "stadion", "field", "ground", "camp",
-        "bernabeu", "trafford", "anfield", "san siro", "stade", "estadio",
-        "estádio", "stadio", "giuseppe meazza", "wankdorf", "letzigrund",
-        "maradona", "olimpico", "princes", "metropolitano", "bridge", "dome"
-    )
-
-    if not image_url:
-        search_queries = []
-        if final_name and not final_name.startswith("Heimstadion "):
-            search_queries.append(final_name)
-        if raw_home:
-            search_queries.append(f"{raw_home} stadium")
-
-        for sq in search_queries:
-            wiki_res = cached_get(
-                "https://en.wikipedia.org/w/api.php",
-                params={
-                    "action": "query",
-                    "generator": "search",
-                    "gsrsearch": sq,
-                    "gsrlimit": "5",
-                    "prop": "pageimages",
-                    "pithumbsize": "1200",
-                    "format": "json",
-                },
-                ttl=86400,
-            )
-            pages = wiki_res.get("query", {}).get("pages", {}) if isinstance(wiki_res, dict) else {}
-            ordered_pages = sorted(pages.values(), key=lambda x: x.get("index", 99))
-
-            for page in ordered_pages:
-                title_l = page.get("title", "").lower()
-                thumb = page.get("thumbnail", {}).get("source", "")
-                if thumb and not thumb.lower().endswith(".svg") and any(kw in title_l for kw in stadium_keywords):
-                    image_url = thumb
-                    if final_name.startswith("Heimstadion "):
-                        final_name = page.get("title", final_name)
-                    break
-
-            if not image_url:
-                for page in ordered_pages:
-                    thumb = page.get("thumbnail", {}).get("source", "")
-                    if thumb and not thumb.lower().endswith(".svg"):
-                        image_url = thumb
-                        break
-
-            if image_url:
-                break
-
-    return {
-        "name": final_name,
-        "city": final_city,
-        "capacity": str(capacity) if capacity else "",
-        "image_url": image_url,
-    }
 
 
 # ==============================================================================
@@ -1050,8 +1226,20 @@ def fetch_match_data(team_query: str):
         details.get("venue"),
     )
 
-    home_logo = matched_game.get("home_logo") or _fetch_wiki_team_logo(matched_game["raw_home"])
-    away_logo = matched_game.get("away_logo") or _fetch_wiki_team_logo(matched_game["raw_away"])
+    home_logo, home_color = _resolve_team_logo_and_color(
+        matched_game["raw_home"],
+        matched_game["home_team"],
+        matched_game.get("home_logo", ""),
+        matched_game.get("home_color", "#e11d48"),
+        allow_wiki=True,
+    )
+    away_logo, away_color = _resolve_team_logo_and_color(
+        matched_game["raw_away"],
+        matched_game["away_team"],
+        matched_game.get("away_logo", ""),
+        matched_game.get("away_color", "#3b82f6"),
+        allow_wiki=True,
+    )
 
     best_odds = {"1": 0.0, "X": 0.0, "2": 0.0}
     totals_odds = {"line": 2.5, "over": 0.0, "under": 0.0}
@@ -1095,8 +1283,8 @@ def fetch_match_data(team_query: str):
         "away_team": matched_game["away_team"],
         "home_logo": home_logo,
         "away_logo": away_logo,
-        "home_color": matched_game.get("home_color", "#e11d48"),
-        "away_color": matched_game.get("away_color", "#3b82f6"),
+        "home_color": home_color,
+        "away_color": away_color,
         "stadium": stadium,
         "league": matched_game["league"],
         "kickoff": format_swiss_time(matched_game["timestamp"], include_date=True) + " Uhr",
@@ -1300,7 +1488,7 @@ def build_kombi_ticket(count: int, league_filter: str = None, goals_only: bool =
 
     active_odds_keys = list({g["odds_key"] for g in matching_games if g["odds_key"]})[:8] + ["upcoming"]
     all_odds_games = []
-    with ThreadPoolExecutor(max_workers=9) as executor:
+    with ThreadPoolExecutor(max_workers=8) as executor:
         futures = [executor.submit(fetch_odds_for_sport, s_key, "h2h,totals") for s_key in active_odds_keys]
         for f in as_completed(futures):
             all_odds_games.extend(f.result())
@@ -1455,6 +1643,8 @@ def scan_sharp_money() -> str:
     sport_keys = (
         "upcoming",
         "soccer_uefa_champs_league",
+        "soccer_uefa_europa_league",
+        "soccer_uefa_europa_conference_league",
         "soccer_epl",
         "soccer_germany_bundesliga",
         "soccer_italy_serie_a",
@@ -1462,7 +1652,7 @@ def scan_sharp_money() -> str:
         "soccer_switzerland_superleague",
     )
     all_odds_games = []
-    with ThreadPoolExecutor(max_workers=7) as executor:
+    with ThreadPoolExecutor(max_workers=8) as executor:
         futures = [executor.submit(fetch_odds_for_sport, s_key, "h2h") for s_key in sport_keys]
         for f in as_completed(futures):
             all_odds_games.extend(f.result())
@@ -1700,7 +1890,7 @@ async def status_check(ctx):
         odds_status = "Nicht geprüft"
         if ODDS_API_KEY:
             try:
-                r = requests.get(
+                r = HTTP_SESSION.get(
                     "https://api.the-odds-api.com/v4/sports",
                     params={"apiKey": ODDS_API_KEY},
                     timeout=6,
