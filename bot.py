@@ -45,7 +45,7 @@ ESPN_STANDINGS_BASE = "https://site.api.espn.com/apis/v2/sports/soccer"
 
 # Persistent HTTP Session mit Connection Pooling
 HTTP_SESSION = requests.Session()
-HTTP_ADAPTER = HTTPAdapter(pool_connections=12, pool_maxsize=12)
+HTTP_ADAPTER = HTTPAdapter(pool_connections=14, pool_maxsize=14)
 HTTP_SESSION.mount("https://", HTTP_ADAPTER)
 HTTP_SESSION.mount("http://", HTTP_ADAPTER)
 
@@ -56,13 +56,14 @@ ESPN_ROSTERS_PRELOADED = False
 ODDS_API_QUOTA_EXHAUSTED = False
 CACHE_TTL_SECONDS = 600
 
-# Ausschliesslich verifizierte MÄNNER-Profi-Ligen (ESPN-Slug -> (Deutscher Titel, Odds-API-Key))
+# Verifizierte MÄNNER-Profi-Ligen (ESPN-Slug -> (Deutscher Titel, Odds-API-Key))
 ESPN_MENS_LEAGUES = {
     "uefa.champions": ("International – UEFA Champions League", "soccer_uefa_champs_league"),
     "uefa.europa": ("International – UEFA Europa League", "soccer_uefa_europa_league"),
     "uefa.europa.conf": ("International – UEFA Conference League", "soccer_uefa_europa_conference_league"),
     "uefa.nations": ("International – UEFA Nations League", "soccer_uefa_nations_league"),
     "fifa.worldq.uefa": ("International – WM-Qualifikation Europa", "soccer_fifa_world_cup_qualifiers_europe"),
+    "fifa.friendly": ("International – Länderspiele", "soccer_fifa_world_cup"),
     "sui.1": ("Schweiz – Super League", "soccer_switzerland_superleague"),
     "ger.1": ("Deutschland – Bundesliga", "soccer_germany_bundesliga"),
     "ger.2": ("Deutschland – 2. Bundesliga", "soccer_germany_bundesliga2"),
@@ -90,17 +91,11 @@ ESPN_MENS_LEAGUES = {
     "den.1": ("Dänemark – Superliga", "soccer_denmark_superliga"),
     "swe.1": ("Schweden – Allsvenskan", "soccer_sweden_allsvenskan"),
     "nor.1": ("Norwegen – Eliteserien", "soccer_norway_eliteserien"),
+    "sau.1": ("Saudi-Arabien – Saudi Pro League", "soccer_saudi_arabia_pro_league"),
     "usa.1": ("USA – MLS", "soccer_usa_mls"),
     "bra.1": ("Brasilien – Série A", "soccer_brazil_campeonato"),
     "arg.1": ("Argentinien – Liga Profesional", "soccer_argentina_primera_division"),
 }
-
-# Fokus-Slugs für schnelle Einzelabfragen ohne ESPN-Rate-Limit
-CORE_ESPN_SLUGS = (
-    "uefa.champions", "uefa.europa", "uefa.europa.conf",
-    "sui.1", "ger.1", "eng.1", "esp.1", "ita.1", "fra.1",
-    "ned.1", "por.1", "bel.1", "aut.1", "sco.1", "tur.1"
-)
 
 # Ligen für den Team-Logo-Vorabruf
 DOMESTIC_LOGO_SLUGS = (
@@ -280,10 +275,24 @@ ODDS_SPORT_TITLE_DE = {
     "soccer_denmark_superliga": "Dänemark – Superliga",
     "soccer_sweden_allsvenskan": "Schweden – Allsvenskan",
     "soccer_norway_eliteserien": "Norwegen – Eliteserien",
+    "soccer_saudi_arabia_pro_league": "Saudi-Arabien – Saudi Pro League",
     "soccer_usa_mls": "USA – MLS",
     "soccer_brazil_campeonato": "Brasilien – Série A",
     "soccer_argentina_primera_division": "Argentinien – Liga Profesional",
 }
+
+PRIORITY_ODDS_LEAGUES = (
+    "upcoming",
+    "soccer_uefa_champs_league",
+    "soccer_uefa_europa_league",
+    "soccer_uefa_europa_conference_league",
+    "soccer_switzerland_superleague",
+    "soccer_germany_bundesliga",
+    "soccer_epl",
+    "soccer_spain_la_liga",
+    "soccer_italy_serie_a",
+    "soccer_france_ligue_one",
+)
 
 SPORTSDB_LEAGUE_DE = {
     "UEFA Champions League": ("International – UEFA Champions League", "soccer_uefa_champs_league"),
@@ -306,6 +315,7 @@ SPORTSDB_LEAGUE_DE = {
     "Scottish Premiership": ("Schottland – Premiership", "soccer_spl"),
     "Greek Super League": ("Griechenland – Super League", "soccer_greece_super_league"),
     "Danish Superliga": ("Dänemark – Superliga", "soccer_denmark_superliga"),
+    "Saudi Pro League": ("Saudi-Arabien – Saudi Pro League", "soccer_saudi_arabia_pro_league"),
 }
 
 # Deutsche Teamnamen (wie auf Sporttip Schweiz angezeigt)
@@ -660,7 +670,7 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
             return data
 
     req_headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.5; +https://bet-analyst-bot-84mc.onrender.com)",
+        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.6; +https://bet-analyst-bot-84mc.onrender.com)",
         "Accept": "application/json",
     }
     if headers:
@@ -670,7 +680,7 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
         try:
             response = HTTP_SESSION.get(url, headers=req_headers, params=params, timeout=10)
             if response.status_code == 429:
-                time.sleep(0.6)
+                time.sleep(0.5)
                 continue
             if response.status_code != 200:
                 return {}
@@ -1027,7 +1037,7 @@ def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_te
 
 
 # ==============================================================================
-# DATENQUELLEN: ESPN + THESPORTSDB (KOSTENLOS & UNBEGRENZT) + THE ODDS API
+# DATENQUELLEN: ESPN (ALL-SOCCER + 37 LIGEN) + THESPORTSDB + THE ODDS API
 # ==============================================================================
 
 def _parse_espn_events_list(events: list, default_slug: str = "") -> list[dict]:
@@ -1134,14 +1144,17 @@ def _parse_espn_events_list(events: list, default_slug: str = "") -> list[dict]:
     return parsed
 
 
-def _fetch_single_espn_league(slug: str, date_yyyymmdd: str) -> list[dict]:
-    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", params={"dates": date_yyyymmdd})
+def _fetch_single_espn_league(slug: str, date_yyyymmdd: str = "") -> list[dict]:
+    params = {"limit": "500"} if slug == "all" else {}
+    if date_yyyymmdd:
+        params["dates"] = date_yyyymmdd
+    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", params=params)
     events = data.get("events", []) if isinstance(data, dict) else []
     return _parse_espn_events_list(events, default_slug=slug)
 
 
 def _fetch_sportsdb_day(date_yyyy_mm_dd: str) -> list[dict]:
-    """Holt alle bevorstehenden Männer-Fussballspiele eines Tages über TheSportsDB (kostenlos, 1 Request)."""
+    """Holt bevorstehende Männer-Fussballspiele eines Tages über TheSportsDB."""
     data = cached_get(
         "https://www.thesportsdb.com/api/v1/json/3/eventsday.php",
         params={"d": date_yyyy_mm_dd, "s": "Soccer"},
@@ -1169,7 +1182,6 @@ def _fetch_sportsdb_day(date_yyyy_mm_dd: str) -> list[dict]:
         if not is_mens_senior_match(raw_league, raw_home, raw_away):
             continue
 
-        # UTC Anstosszeit parsen
         ts = 0
         str_ts = str(ev.get("strTimestamp") or "").strip()
         if str_ts:
@@ -1269,8 +1281,19 @@ def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
 
 
 def _fetch_mens_games_from_odds_api() -> list[dict]:
-    """Ergänzt bevorstehende Spiele über einen einzigen Odds-API-Aufruf (falls Kontingent aktiv)."""
-    raw_games = fetch_odds_for_sport("upcoming", "h2h")
+    """Ergänzt bevorstehende Spiele über The Odds API (30-Minuten-Cache)."""
+    if not ODDS_API_KEY or ODDS_API_QUOTA_EXHAUSTED:
+        return []
+
+    raw_games = []
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        futures = [executor.submit(fetch_odds_for_sport, sk, "h2h") for sk in PRIORITY_ODDS_LEAGUES]
+        for f in as_completed(futures):
+            try:
+                raw_games.extend(f.result())
+            except Exception:
+                continue
+
     results = []
     seen_ids = set()
     for og in raw_games:
@@ -1364,7 +1387,7 @@ def _enrich_missing_logos_fast(games: list[dict]) -> None:
 
 
 def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
-    """Kombiniert ESPN (All-Soccer + Top-Ligen), TheSportsDB und The Odds API ohne Duplikate."""
+    """Kombiniert ESPN (All-Soccer limit=500 + alle Ligen), TheSportsDB und The Odds API."""
     now_swiss = datetime.now(SWISS_TZ)
     target_dates = {(now_swiss + timedelta(days=o)).date() for o in days_offsets}
     query_offsets = sorted(set(days_offsets) | {max(days_offsets) + 1})
@@ -1382,14 +1405,15 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
             combined.append(g)
 
     tasks = []
-    with ThreadPoolExecutor(max_workers=8) as executor:
+    with ThreadPoolExecutor(max_workers=10) as executor:
+        tasks.append(executor.submit(_fetch_single_espn_league, "all", ""))
         for offset in query_offsets:
             dt = now_swiss + timedelta(days=offset)
             d_espn = dt.strftime("%Y%m%d")
             d_sdb = dt.strftime("%Y-%m-%d")
             tasks.append(executor.submit(_fetch_single_espn_league, "all", d_espn))
             tasks.append(executor.submit(_fetch_sportsdb_day, d_sdb))
-            for slug in CORE_ESPN_SLUGS:
+            for slug in ESPN_MENS_LEAGUES:
                 tasks.append(executor.submit(_fetch_single_espn_league, slug, d_espn))
 
         for future in as_completed(tasks):
@@ -2121,14 +2145,14 @@ Liste die Top-Spots auf mit:
 
 @bot.event
 async def on_ready():
-    print(f"Eingeloggt als {bot.user} – Sporttip-Bot (35 Männer-Ligen + SportsDB + Odds API) ist bereit!")
+    print(f"Eingeloggt als {bot.user} – Sporttip-Bot (37 Männer-Ligen + SportsDB + Odds API) ist bereit!")
 
 
 @bot.command(name="hilfe", aliases=["befehle", "commands", "info", "help"])
 async def hilfe(ctx):
     embed = discord.Embed(
         title="📋 Alle Befehle – Sporttip Profi-Kritiker-Bot (Deutsch)",
-        description="Durchsucht direkt **35 verifizierte Männer-Ligen + TheSportsDB + The Odds API** (keine Frauen-/Jugendspiele) und zeigt nur **bevorstehende Spiele**:",
+        description="Durchsucht direkt **37 verifizierte Männer-Ligen + TheSportsDB + The Odds API** (keine Frauen-/Jugendspiele) und zeigt nur **bevorstehende Spiele**:",
         color=discord.Color.purple()
     )
     embed.add_field(
@@ -2166,7 +2190,7 @@ async def hilfe(ctx):
         name="📖 5. Sporttip-Lexikon & System-Check",
         value=(
             "• **`!begriffe`** → Erklärt alle deutschen Sporttip-Märkte.\n"
-            "• **`!status`** (oder `!limit`) → Prüft die Verbindung zu den 35 Männer-Ligen und The Odds API.\n"
+            "• **`!status`** (oder `!limit`) → Prüft die Verbindung zu den Männer-Ligen und The Odds API.\n"
             "• **`!ping`** → Prüft, ob der Bot online ist."
         ),
         inline=False
@@ -2227,7 +2251,7 @@ async def begriffe(ctx):
 
 @bot.command(name="limit", aliases=["status", "quota"])
 async def status_check(ctx):
-    status_msg = await ctx.send("⏳ Prüfe Verbindung zu den 35 Männer-Ligen und The Odds API...")
+    status_msg = await ctx.send("⏳ Prüfe Verbindung zu den Männer-Ligen und The Odds API...")
 
     def check_sources():
         games_today = get_upcoming_matches_for_days([0])
