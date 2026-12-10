@@ -52,6 +52,7 @@ HTTP_SESSION.mount("http://", HTTP_ADAPTER)
 # Speicher-Cache (10 Minuten Standard, 24h für Logos & Stadien)
 API_CACHE = {}
 TEAM_BRANDING_CACHE = {}
+ESPN_ROSTERS_PRELOADED = False
 CACHE_TTL_SECONDS = 600
 
 # Ausschliesslich verifizierte MÄNNER-Profi-Ligen (ESPN-Slug -> (Deutscher Titel, Odds-API-Key))
@@ -92,6 +93,12 @@ ESPN_MENS_LEAGUES = {
     "bra.1": ("Brasilien – Série A", "soccer_brazil_campeonato"),
     "arg.1": ("Argentinien – Liga Profesional", "soccer_argentina_primera_division"),
 }
+
+BRANDING_LEAGUE_SLUGS = (
+    "uefa.champions", "uefa.europa", "uefa.europa.conf",
+    "sui.1", "ger.1", "eng.1", "esp.1", "ita.1", "fra.1",
+    "ned.1", "por.1", "bel.1", "aut.1", "sco.1", "gre.1", "den.1", "tur.1"
+)
 
 ODDS_SPORT_TITLE_DE = {
     "soccer_uefa_champs_league": "International – UEFA Champions League",
@@ -217,6 +224,7 @@ TEAM_NAME_DE = {
     "Lazio": "Lazio Rom",
     "Fiorentina": "AC Florenz",
     "Atalanta": "Atalanta Bergamo",
+    "Atalanta BC": "Atalanta Bergamo",
     "Bologna": "FC Bologna",
     "Torino": "FC Turin",
     "Genoa": "FC Genua",
@@ -239,6 +247,7 @@ TEAM_NAME_DE = {
     "Real Sociedad": "Real Sociedad San Sebastián",
     "Athletic Club": "Athletic Bilbao",
     "Celta Vigo": "Celta de Vigo",
+    "Celta de Vigo": "Celta de Vigo",
     "Getafe": "FC Getafe",
     "Girona": "FC Girona",
     "Mallorca": "RCD Mallorca",
@@ -294,6 +303,7 @@ TEAM_NAME_DE = {
     "Shakhtar Donetsk": "Schachtar Donezk",
     "Dynamo Kiev": "Dynamo Kiew",
     "Olympiacos": "Olympiakos Piräus",
+    "Olympiakos Piraeus": "Olympiakos Piräus",
     "AEK Athens": "AEK Athen",
     "PAOK Salonika": "PAOK Saloniki",
     "Panathinaikos": "Panathinaikos Athen",
@@ -351,6 +361,7 @@ TEAM_STADIUMS = {
     "Juventus Turin": ("Allianz Stadium", "Turin", "41507"),
     "SSC Neapel": ("Stadio Diego Armando Maradona", "Neapel", "54726"),
     "AS Rom": ("Stadio Olimpico", "Rom", "70634"),
+    "Atalanta Bergamo": ("Gewiss Stadium", "Bergamo", "24950"),
     "Paris Saint-Germain": ("Parc des Princes", "Paris", "47929"),
     "Olympique Marseille": ("Stade Vélodrome", "Marseille", "67394"),
     "Olympique Lyon": ("Groupama Stadium", "Lyon", "59186"),
@@ -486,7 +497,7 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
             return data
 
     req_headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.1; +https://bet-analyst-bot-84mc.onrender.com)",
+        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.2; +https://bet-analyst-bot-84mc.onrender.com)",
         "Accept": "application/json",
     }
     if headers:
@@ -656,7 +667,7 @@ def _team_dedup_token(name: str) -> str:
 
 
 # ==============================================================================
-# LOGO & STADION-MEDIA ENGINE (QUERFORMAT-GEPRÜFT)
+# LOGO & STADION-MEDIA ENGINE (REINE VEREINSWAPPEN – KEINE SPIELERFOTOS)
 # ==============================================================================
 
 def _register_team_branding(raw_name: str, de_name: str, logo: str, color: str):
@@ -670,8 +681,60 @@ def _register_team_branding(raw_name: str, de_name: str, logo: str, color: str):
                 TEAM_BRANDING_CACHE[tok] = (logo, color)
 
 
-def _resolve_team_logo_and_color(raw_name: str, de_name: str, existing_logo: str = "", existing_color: str = "#e11d48", allow_wiki: bool = True) -> tuple[str, str]:
-    """Findet Vereinswappen + Klubfarbe (ESPN-Cache -> Wikipedia Fallback)."""
+def _preload_espn_team_rosters():
+    """Lädt einmalig alle offiziellen Vereinswappen & Farben aus den ESPN-Ligen (24h Cache)."""
+    global ESPN_ROSTERS_PRELOADED
+    if ESPN_ROSTERS_PRELOADED:
+        return
+
+    def fetch_league_teams(slug):
+        data = cached_get(f"{ESPN_BASE}/{slug}/teams", params={"limit": "100"}, ttl=86400)
+        sports = data.get("sports", []) if isinstance(data, dict) else []
+        for sp in sports:
+            for lg in sp.get("leagues", []):
+                for tw in lg.get("teams", []):
+                    t = tw.get("team", {})
+                    logo = _extract_team_logo(t)
+                    col = _clean_hex_color(t.get("color"), "#e11d48")
+                    if not logo:
+                        continue
+                    for field in (t.get("displayName"), t.get("name"), t.get("shortDisplayName")):
+                        if field:
+                            _register_team_branding(field, to_german_team_name(field), logo, col)
+
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(fetch_league_teams, BRANDING_LEAGUE_SLUGS))
+    ESPN_ROSTERS_PRELOADED = True
+
+
+def _fetch_sportsdb_badge(raw_name: str, fallback_color: str) -> tuple[str, str]:
+    """Holt ein echtes transparentes Vereinswappen (strBadge) von TheSportsDB – niemals Spielerfotos."""
+    if not raw_name:
+        return "", fallback_color
+
+    clean_q = re.sub(r"\b(KSA|1999|1893|1899)\b", "", raw_name, flags=re.IGNORECASE).strip()
+    data = cached_get(
+        "https://www.thesportsdb.com/api/v1/json/3/searchteams.php",
+        params={"t": clean_q},
+        ttl=86400,
+    )
+    teams = data.get("teams") if isinstance(data, dict) else None
+    if not isinstance(teams, list):
+        return "", fallback_color
+
+    for t in teams:
+        if str(t.get("strSport", "")).lower() != "soccer":
+            continue
+        badge = t.get("strBadge") or t.get("strTeamBadge") or ""
+        if badge:
+            col = _clean_hex_color(t.get("strColour1"), fallback_color)
+            return badge, col
+
+    return "", fallback_color
+
+
+def _resolve_team_logo_and_color(raw_name: str, de_name: str, existing_logo: str = "", existing_color: str = "#e11d48", allow_remote: bool = True) -> tuple[str, str]:
+    """Findet echte Vereinswappen (ESPN-Katalog -> TheSportsDB Badge). Nutzt NIEMALS Wikipedia-Spielerbilder."""
     if existing_logo:
         _register_team_branding(raw_name, de_name, existing_logo, existing_color)
         return existing_logo, existing_color
@@ -686,40 +749,13 @@ def _resolve_team_logo_and_color(raw_name: str, de_name: str, existing_logo: str
         if tok in TEAM_BRANDING_CACHE:
             return TEAM_BRANDING_CACHE[tok]
 
-    if not allow_wiki:
+    if not allow_remote:
         return "", existing_color
 
-    clean_base = re.sub(r"\bKSA\b", "", raw_name, flags=re.IGNORECASE).strip()
-    bad_img_words = ("stadium", "arena", "map", "flag", "location", "kit", "jersey", "manager", "player")
-
-    wiki_res = cached_get(
-        "https://en.wikipedia.org/w/api.php",
-        params={
-            "action": "query",
-            "generator": "search",
-            "gsrsearch": f"{clean_base} football club",
-            "gsrlimit": "3",
-            "prop": "pageimages",
-            "pithumbsize": "320",
-            "format": "json",
-        },
-        ttl=86400,
-    )
-    pages = wiki_res.get("query", {}).get("pages", {}) if isinstance(wiki_res, dict) else {}
-    for page in sorted(pages.values(), key=lambda x: x.get("index", 99)):
-        thumb_obj = page.get("thumbnail", {})
-        thumb = thumb_obj.get("source", "")
-        w = thumb_obj.get("width", 0)
-        h = thumb_obj.get("height", 0)
-        if not thumb:
-            continue
-        low_t = thumb.lower()
-        if any(bw in low_t for bw in bad_img_words):
-            continue
-        if w and h and (w / max(h, 1)) > 1.45:
-            continue
-        _register_team_branding(raw_name, de_name, thumb, existing_color)
-        return thumb, existing_color
+    badge, col = _fetch_sportsdb_badge(raw_name, existing_color)
+    if badge:
+        _register_team_branding(raw_name, de_name, badge, col)
+        return badge, col
 
     return "", existing_color
 
@@ -969,8 +1005,8 @@ def _fetch_mens_games_from_odds_api() -> list[dict]:
         if de_home in TEAM_STADIUMS:
             v_name, v_city, _ = TEAM_STADIUMS[de_home]
 
-        h_logo, h_col = _resolve_team_logo_and_color(raw_home, de_home, "", "#e11d48", allow_wiki=False)
-        a_logo, a_col = _resolve_team_logo_and_color(raw_away, de_away, "", "#3b82f6", allow_wiki=False)
+        h_logo, h_col = _resolve_team_logo_and_color(raw_home, de_home, "", "#e11d48", allow_remote=False)
+        a_logo, a_col = _resolve_team_logo_and_color(raw_away, de_away, "", "#3b82f6", allow_remote=False)
 
         results.append({
             "source": "odds_api",
@@ -999,23 +1035,37 @@ def _fetch_mens_games_from_odds_api() -> list[dict]:
 
 
 def _enrich_missing_logos_fast(games: list[dict]) -> None:
-    """Ergänzt fehlende Logos für maximal 12 Spiele schnell per Wikipedia-Cache."""
+    """Ergänzt fehlende Vereinswappen über ESPN-Teamkataloge + TheSportsDB parallel."""
+    _preload_espn_team_rosters()
+
+    for g in games:
+        if not g.get("home_logo"):
+            logo, col = _resolve_team_logo_and_color(g["raw_home"], g["home_team"], "", g.get("home_color", "#e11d48"), allow_remote=False)
+            if logo:
+                g["home_logo"] = logo
+                g["home_color"] = col
+        if not g.get("away_logo"):
+            logo, col = _resolve_team_logo_and_color(g["raw_away"], g["away_team"], "", g.get("away_color", "#3b82f6"), allow_remote=False)
+            if logo:
+                g["away_logo"] = logo
+                g["away_color"] = col
+
     missing = [g for g in games if not g.get("home_logo") or not g.get("away_logo")]
     if not missing:
         return
 
     def fill_one(g):
         if not g.get("home_logo"):
-            logo, col = _resolve_team_logo_and_color(g["raw_home"], g["home_team"], "", g.get("home_color", "#e11d48"), allow_wiki=True)
+            logo, col = _resolve_team_logo_and_color(g["raw_home"], g["home_team"], "", g.get("home_color", "#e11d48"), allow_remote=True)
             g["home_logo"] = logo
             g["home_color"] = col
         if not g.get("away_logo"):
-            logo, col = _resolve_team_logo_and_color(g["raw_away"], g["away_team"], "", g.get("away_color", "#3b82f6"), allow_wiki=True)
+            logo, col = _resolve_team_logo_and_color(g["raw_away"], g["away_team"], "", g.get("away_color", "#3b82f6"), allow_remote=True)
             g["away_logo"] = logo
             g["away_color"] = col
 
-    with ThreadPoolExecutor(max_workers=6) as ex:
-        list(ex.map(fill_one, missing[:12]))
+    with ThreadPoolExecutor(max_workers=10) as ex:
+        list(ex.map(fill_one, missing[:45]))
 
 
 def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
@@ -1023,7 +1073,6 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
     now_swiss = datetime.now(SWISS_TZ)
     target_dates = {(now_swiss + timedelta(days=o)).date() for o in days_offsets}
 
-    # Datumsbereich inkl. +1 Tag Puffer wegen ESPN-Zeitzonen-Versatz
     min_dt = now_swiss + timedelta(days=min(days_offsets))
     max_dt = now_swiss + timedelta(days=max(days_offsets) + 1)
     date_range_str = f"{min_dt.strftime('%Y%m%d')}-{max_dt.strftime('%Y%m%d')}"
@@ -1031,7 +1080,6 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
     combined = []
     seen = set()
 
-    # 1. ESPN-Ligen mit moderater Parallelität abfragen (verhindert Rate-Limit-Abbrüche)
     with ThreadPoolExecutor(max_workers=10) as executor:
         futures = [
             executor.submit(_fetch_single_espn_league_range, slug, date_range_str)
@@ -1050,7 +1098,6 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
             except Exception:
                 continue
 
-    # 2. Ergänze Spiele aus The Odds API (Top-Ligen + Upcoming)
     for g in _fetch_mens_games_from_odds_api():
         g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
         if g_date not in target_dates:
@@ -1231,14 +1278,14 @@ def fetch_match_data(team_query: str):
         matched_game["home_team"],
         matched_game.get("home_logo", ""),
         matched_game.get("home_color", "#e11d48"),
-        allow_wiki=True,
+        allow_remote=True,
     )
     away_logo, away_color = _resolve_team_logo_and_color(
         matched_game["raw_away"],
         matched_game["away_team"],
         matched_game.get("away_logo", ""),
         matched_game.get("away_color", "#3b82f6"),
-        allow_wiki=True,
+        allow_remote=True,
     )
 
     best_odds = {"1": 0.0, "X": 0.0, "2": 0.0}
