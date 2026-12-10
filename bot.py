@@ -1,1688 +1,1218 @@
-import sys
-import threading
-import uvicorn
-from web import create_app
-from concurrent.futures import ThreadPoolExecutor, as_completed
-import os
-import re
-import time
 import asyncio
-from datetime import datetime, timedelta, timezone
-from zoneinfo import ZoneInfo
-import requests
-import discord
-from discord.ext import commands
-from dotenv import load_dotenv
-from google import genai
-from google.genai import types
-
-# Keys aus .env / Render Environment laden
-load_dotenv()
-DISCORD_TOKEN = os.getenv("DISCORD_TOKEN")
-GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
-ODDS_API_KEY = os.getenv("ODDS_API_KEY")
-
-# Schweizer Zeitzone
-try:
-    SWISS_TZ = ZoneInfo("Europe/Zurich")
-except Exception:
-    SWISS_TZ = timezone(timedelta(hours=1))
-
-# Gemini Client mit hartem Timeout (35 Sekunden statt endlosem Hängen)
-ai_client = genai.Client(
-    api_key=GEMINI_API_KEY,
-    http_options=types.HttpOptions(timeout=35_000),
-)
-
-# Discord Bot Setup
-intents = discord.Intents.default()
-intents.message_content = True
-bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
-
-ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
-ESPN_STANDINGS_BASE = "https://site.api.espn.com/apis/v2/sports/soccer"
-
-# Speicher-Cache (10 Minuten)
-API_CACHE = {}
-CACHE_TTL_SECONDS = 600
-
-# Ausschliesslich verifizierte MÄNNER-Profi-Ligen (ESPN-Slug -> (Deutscher Titel, Odds-API-Key))
-ESPN_MENS_LEAGUES = {
-    "uefa.champions": ("International – UEFA Champions League", "soccer_uefa_champs_league"),
-    "uefa.europa": ("International – UEFA Europa League", "soccer_uefa_europa_league"),
-    "uefa.europa.conf": ("International – UEFA Conference League", "soccer_uefa_europa_conference_league"),
-    "uefa.nations": ("International – UEFA Nations League", "soccer_uefa_nations_league"),
-    "fifa.worldq.uefa": ("International – WM-Qualifikation Europa", "soccer_fifa_world_cup_qualifiers_europe"),
-    "sui.1": ("Schweiz – Super League", "soccer_switzerland_superleague"),
-    "ger.1": ("Deutschland – Bundesliga", "soccer_germany_bundesliga"),
-    "ger.2": ("Deutschland – 2. Bundesliga", "soccer_germany_bundesliga2"),
-    "ger.dfb_pokal": ("Deutschland – DFB-Pokal", "soccer_germany_dfb_pokal"),
-    "eng.1": ("England – Premier League", "soccer_epl"),
-    "eng.2": ("England – Championship", "soccer_efl_champ"),
-    "eng.fa": ("England – FA Cup", "soccer_fa_cup"),
-    "eng.league_cup": ("England – EFL Cup", "soccer_england_efl_cup"),
-    "esp.1": ("Spanien – La Liga", "soccer_spain_la_liga"),
-    "esp.2": ("Spanien – La Liga 2", "soccer_spain_segunda_division"),
-    "esp.copa_del_rey": ("Spanien – Copa del Rey", "soccer_spain_copa_del_rey"),
-    "ita.1": ("Italien – Serie A", "soccer_italy_serie_a"),
-    "ita.2": ("Italien – Serie B", "soccer_italy_serie_b"),
-    "ita.coppa_italia": ("Italien – Coppa Italia", "soccer_italy_coppa_italia"),
-    "fra.1": ("Frankreich – Ligue 1", "soccer_france_ligue_one"),
-    "fra.2": ("Frankreich – Ligue 2", "soccer_france_ligue_two"),
-    "fra.coupe_de_france": ("Frankreich – Coupe de France", "soccer_france_coupe_de_france"),
-    "ned.1": ("Niederlande – Eredivisie", "soccer_netherlands_eredivisie"),
-    "por.1": ("Portugal – Primeira Liga", "soccer_portugal_primeira_liga"),
-    "bel.1": ("Belgien – Pro League", "soccer_belgium_first_div"),
-    "aut.1": ("Österreich – Bundesliga", "soccer_austria_bundesliga"),
-    "tur.1": ("Türkei – Süper Lig", "soccer_turkey_super_league"),
-    "sco.1": ("Schottland – Premiership", "soccer_spl"),
-    "gre.1": ("Griechenland – Super League", "soccer_greece_super_league"),
-    "den.1": ("Dänemark – Superliga", "soccer_denmark_superliga"),
-    "swe.1": ("Schweden – Allsvenskan", "soccer_sweden_allsvenskan"),
-    "nor.1": ("Norwegen – Eliteserien", "soccer_norway_eliteserien"),
-    "usa.1": ("USA – MLS", "soccer_usa_mls"),
-    "bra.1": ("Brasilien – Série A", "soccer_brazil_campeonato"),
-    "arg.1": ("Argentinien – Liga Profesional", "soccer_argentina_primera_division"),
-}
-
-ODDS_SPORT_TITLE_DE = {
-    "soccer_uefa_champs_league": "International – UEFA Champions League",
-    "soccer_uefa_europa_league": "International – UEFA Europa League",
-    "soccer_uefa_europa_conference_league": "International – UEFA Conference League",
-    "soccer_switzerland_superleague": "Schweiz – Super League",
-    "soccer_germany_bundesliga": "Deutschland – Bundesliga",
-    "soccer_germany_bundesliga2": "Deutschland – 2. Bundesliga",
-    "soccer_germany_dfb_pokal": "Deutschland – DFB-Pokal",
-    "soccer_epl": "England – Premier League",
-    "soccer_efl_champ": "England – Championship",
-    "soccer_fa_cup": "England – FA Cup",
-    "soccer_england_efl_cup": "England – EFL Cup",
-    "soccer_spain_la_liga": "Spanien – La Liga",
-    "soccer_spain_segunda_division": "Spanien – La Liga 2",
-    "soccer_italy_serie_a": "Italien – Serie A",
-    "soccer_italy_serie_b": "Italien – Serie B",
-    "soccer_france_ligue_one": "Frankreich – Ligue 1",
-    "soccer_france_ligue_two": "Frankreich – Ligue 2",
-    "soccer_netherlands_eredivisie": "Niederlande – Eredivisie",
-    "soccer_portugal_primeira_liga": "Portugal – Primeira Liga",
-    "soccer_belgium_first_div": "Belgien – Pro League",
-    "soccer_austria_bundesliga": "Österreich – Bundesliga",
-    "soccer_turkey_super_league": "Türkei – Süper Lig",
-    "soccer_spl": "Schottland – Premiership",
-    "soccer_greece_super_league": "Griechenland – Super League",
-    "soccer_denmark_superliga": "Dänemark – Superliga",
-    "soccer_sweden_allsvenskan": "Schweden – Allsvenskan",
-    "soccer_norway_eliteserien": "Norwegen – Eliteserien",
-    "soccer_usa_mls": "USA – MLS",
-    "soccer_brazil_campeonato": "Brasilien – Série A",
-    "soccer_argentina_primera_division": "Argentinien – Liga Profesional",
-}
-
-# Deutsche Teamnamen (wie auf Sporttip Schweiz angezeigt)
-TEAM_NAME_DE = {
-    # Schweiz
-    "FC Basel": "FC Basel",
-    "FC Basel 1893": "FC Basel",
-    "FC Zurich": "FC Zürich",
-    "Young Boys": "BSC Young Boys",
-    "BSC Young Boys": "BSC Young Boys",
-    "Grasshoppers": "Grasshopper Club Zürich",
-    "Grasshopper Club Zurich": "Grasshopper Club Zürich",
-    "Lausanne": "FC Lausanne-Sport",
-    "Lausanne-Sport": "FC Lausanne-Sport",
-    "Servette": "Servette FC",
-    "Lugano": "FC Lugano",
-    "St. Gallen": "FC St. Gallen",
-    "Luzern": "FC Luzern",
-    "Sion": "FC Sion",
-    "Winterthur": "FC Winterthur",
-    "Yverdon": "Yverdon-Sport FC",
-    # Deutschland
-    "Bayern Munich": "FC Bayern München",
-    "Bayer Leverkusen": "Bayer 04 Leverkusen",
-    "Borussia Monchengladbach": "Borussia Mönchengladbach",
-    "FC Cologne": "1. FC Köln",
-    "1. FC Koln": "1. FC Köln",
-    "TSG Hoffenheim": "TSG 1899 Hoffenheim",
-    "1. FC Union Berlin": "1. FC Union Berlin",
-    "Union Berlin": "1. FC Union Berlin",
-    "Werder Bremen": "SV Werder Bremen",
-    "1. FC Heidenheim 1846": "1. FC Heidenheim",
-    "FC Augsburg": "FC Augsburg",
-    "VfL Wolfsburg": "VfL Wolfsburg",
-    "VfL Bochum": "VfL Bochum",
-    "Mainz": "1. FSV Mainz 05",
-    "SC Freiburg": "SC Freiburg",
-    "Eintracht Frankfurt": "Eintracht Frankfurt",
-    "VfB Stuttgart": "VfB Stuttgart",
-    "Borussia Dortmund": "Borussia Dortmund",
-    "RB Leipzig": "RB Leipzig",
-    "FC St. Pauli": "FC St. Pauli",
-    "Holstein Kiel": "Holstein Kiel",
-    "Hertha Berlin": "Hertha BSC",
-    "1. FC Nurnberg": "1. FC Nürnberg",
-    "Fortuna Dusseldorf": "Fortuna Düsseldorf",
-    # England
-    "Arsenal": "FC Arsenal",
-    "Liverpool": "FC Liverpool",
-    "Chelsea": "FC Chelsea",
-    "Tottenham Hotspur": "Tottenham Hotspur",
-    "Tottenham": "Tottenham Hotspur",
-    "Newcastle United": "Newcastle United",
-    "West Ham United": "West Ham United",
-    "Brighton & Hove Albion": "Brighton & Hove Albion",
-    "Wolverhampton Wanderers": "Wolverhampton Wanderers",
-    "Leicester City": "Leicester City",
-    "Ipswich Town": "Ipswich Town",
-    "Southampton": "FC Southampton",
-    "Everton": "FC Everton",
-    "Fulham": "FC Fulham",
-    "Brentford": "FC Brentford",
-    "AFC Bournemouth": "AFC Bournemouth",
-    "Nottingham Forest": "Nottingham Forest",
-    "Manchester City": "Manchester City",
-    "Manchester United": "Manchester United",
-    "Aston Villa": "Aston Villa",
-    "Crystal Palace": "Crystal Palace",
-    # Italien
-    "Internazionale": "Inter Mailand",
-    "Inter": "Inter Mailand",
-    "AC Milan": "AC Mailand",
-    "Juventus": "Juventus Turin",
-    "AS Roma": "AS Rom",
-    "Napoli": "SSC Neapel",
-    "Lazio": "Lazio Rom",
-    "Fiorentina": "AC Florenz",
-    "Atalanta": "Atalanta Bergamo",
-    "Bologna": "FC Bologna",
-    "Torino": "FC Turin",
-    "Genoa": "FC Genua",
-    "Venezia": "FC Venedig",
-    "Empoli": "FC Empoli",
-    "Parma": "Parma Calcio",
-    "Como": "Como 1907",
-    "Monza": "AC Monza",
-    "Cagliari": "Cagliari Calcio",
-    "Lecce": "US Lecce",
-    "Udinese": "Udinese Calcio",
-    "Hellas Verona": "Hellas Verona",
-    # Spanien
-    "Barcelona": "FC Barcelona",
-    "Atletico Madrid": "Atlético Madrid",
-    "Sevilla": "FC Sevilla",
-    "Valencia": "FC Valencia",
-    "Villarreal": "FC Villarreal",
-    "Real Betis": "Real Betis Sevilla",
-    "Real Sociedad": "Real Sociedad San Sebastián",
-    "Athletic Club": "Athletic Bilbao",
-    "Celta Vigo": "Celta de Vigo",
-    "Getafe": "FC Getafe",
-    "Girona": "FC Girona",
-    "Mallorca": "RCD Mallorca",
-    "Espanyol": "Espanyol Barcelona",
-    "Osasuna": "CA Osasuna",
-    "Alaves": "Deportivo Alavés",
-    "Leganes": "CD Leganés",
-    "Real Valladolid": "Real Valladolid",
-    "Real Madrid": "Real Madrid",
-    # Frankreich
-    "Paris Saint-Germain": "Paris Saint-Germain",
-    "Paris Saint Germain": "Paris Saint-Germain",
-    "Marseille": "Olympique Marseille",
-    "Lyon": "Olympique Lyon",
-    "AS Monaco": "AS Monaco",
-    "Monaco": "AS Monaco",
-    "Lille": "OSC Lille",
-    "Nice": "OGC Nizza",
-    "Lens": "RC Lens",
-    "Rennes": "Stade Rennes",
-    "Strasbourg": "RC Straßburg",
-    "Nantes": "FC Nantes",
-    "Toulouse": "FC Toulouse",
-    "Montpellier": "HSC Montpellier",
-    "Reims": "Stade Reims",
-    "Brest": "Stade Brest",
-    # Weitere Top-Klubs Europa
-    "Sporting CP": "Sporting Lissabon",
-    "Benfica": "Benfica Lissabon",
-    "FC Porto": "FC Porto",
-    "PSV Eindhoven": "PSV Eindhoven",
-    "Feyenoord": "Feyenoord Rotterdam",
-    "Ajax": "Ajax Amsterdam",
-    "AZ Alkmaar": "AZ Alkmaar",
-    "FC Twente": "FC Twente Enschede",
-    "Club Brugge": "FC Brügge",
-    "Club Brugge KV": "FC Brügge",
-    "Union St.-Gilloise": "Royale Union Saint-Gilloise",
-    "Anderlecht": "RSC Anderlecht",
-    "Galatasaray": "Galatasaray Istanbul",
-    "Fenerbahce": "Fenerbahçe Istanbul",
-    "Besiktas": "Beşiktaş Istanbul",
-    "FC Copenhagen": "FC Kopenhagen",
-    "FC Midtjylland": "FC Midtjylland",
-    "Malmo FF": "Malmö FF",
-    "Bodo/Glimt": "FK Bodø/Glimt",
-    "Red Star Belgrade": "Roter Stern Belgrad",
-    "Dinamo Zagreb": "Dinamo Zagreb",
-    "Sparta Prague": "Sparta Prag",
-    "Slavia Prague": "Slavia Prag",
-    "Slavia Praha": "Slavia Prag",
-    "Shakhtar Donetsk": "Schachtar Donezk",
-    "Dynamo Kiev": "Dynamo Kiew",
-    "Olympiacos": "Olympiakos Piräus",
-    "AEK Athens": "AEK Athen",
-    "PAOK Salonika": "PAOK Saloniki",
-    "Panathinaikos": "Panathinaikos Athen",
-    "FC Salzburg": "FC Red Bull Salzburg",
-    "Red Bull Salzburg": "FC Red Bull Salzburg",
-    "Sturm Graz": "SK Sturm Graz",
-    "Rapid Vienna": "SK Rapid Wien",
-    "Celtic": "Celtic Glasgow",
-    "Rangers": "Glasgow Rangers",
-    "Viking": "Viking Stavanger",
-    "Viking FK": "Viking Stavanger",
-}
-
-FILTER_ALIASES = {
-    "cl": "champions league",
-    "ucl": "champions league",
-    "champions": "champions league",
-    "el": "europa league",
-    "uel": "europa league",
-    "europa": "europa league",
-    "ecl": "conference league",
-    "conference": "conference league",
-    "pl": "premier league",
-    "epl": "premier league",
-    "buli": "bundesliga",
-    "sl": "super league",
-    "schweiz": "schweiz",
-    "switzerland": "schweiz",
-    "deutschland": "deutschland",
-    "germany": "deutschland",
-    "italien": "italien",
-    "italy": "italien",
-    "spanien": "spanien",
-    "spain": "spanien",
-    "frankreich": "frankreich",
-    "france": "frankreich",
-    "england": "england",
-    "österreich": "österreich",
-    "austria": "österreich",
-    "türkei": "türkei",
-    "turkey": "türkei",
-    "belgien": "belgien",
-    "belgium": "belgien",
-    "niederlande": "niederlande",
-    "holland": "niederlande",
-    "portugal": "portugal",
-    "schottland": "schottland",
-    "griechenland": "griechenland",
-    "dänemark": "dänemark",
-    "schweden": "schweden",
-    "norwegen": "norwegen",
-}
-
-MARKET_FOCUS_KEYWORDS = {
-    "tore", "tor", "over", "under", "over/under", "btts", "torwette", "torwetten"
-}
-
-NATURAL_FILLER_WORDS = {
-    "von", "vom", "spielen", "spiele", "spiel", "welche", "die", "der", "das",
-    "um", "beginnen", "starten", "anpfiff", "anstoss", "für", "fuer", "nur",
-    "mit", "bitte", "mir", "eine", "einen", "ein", "kombi", "wette", "wetten",
-    "aus", "in", "im", "am", "den", "dem", "und"
-}
-
-EXCLUDED_KEYWORDS = (
-    "youth", "junior", "junioren", "primavera", "espoirs", "academy",
-    "reserve", "oberliga", "regionalliga", "amateur", "non league",
-    "eccellenza", "tercera", "nacional b", "state", "regional",
-    "women", "womens", "woman", "frauen", "femenina", "femminile", "féminine", "feminino",
-    "vrouwen", "ladies", "damallsvenskan", "kvindeliga", "nadeshiko",
-    "we league", "nwsl", "wsl", "shebelieves", "arnold clark", "pinatar", "liga f"
-)
-
-
-def to_german_team_name(raw_name: str) -> str:
-    if not raw_name:
-        return ""
-    cleaned = raw_name.strip()
-    if cleaned in TEAM_NAME_DE:
-        return TEAM_NAME_DE[cleaned]
-    for en_key, de_val in TEAM_NAME_DE.items():
-        if cleaned.lower() == en_key.lower():
-            return de_val
-    return cleaned
-
-
-def normalize_filter_term(raw_filter: str) -> str:
-    if not raw_filter:
-        return ""
-    q = raw_filter.lower().strip()
-    return FILTER_ALIASES.get(q, q)
-
-
-def is_mens_senior_match(extra_info: str, home_team: str = "", away_team: str = "") -> bool:
-    """Blockiert konsequent alle Frauen-, Jugend-, U- und Reserveteams."""
-    home_l = home_team.lower().strip()
-    away_l = away_team.lower().strip()
-    combined = f"{extra_info.lower()} {home_l} {away_l}"
-
-    if any(kw in combined for kw in EXCLUDED_KEYWORDS):
-        return False
-    if re.search(r"\b(u-?\d{2}|under\s?\d{2}|sub-?\d{2})\b", combined):
-        return False
-    if re.search(r"(\(w\)|\bw|\.w\.|_w_)$", home_l) or re.search(r"(\(w\)|\bw|\.w\.|_w_)$", away_l):
-        return False
-    if ".w." in combined or "_w_" in combined:
-        return False
-    if re.search(r"\b(ii|b|reserves|next gen)$", home_l) or re.search(r"\b(ii|b|reserves|next gen)$", away_l):
-        return False
-    if home_l.startswith("jong ") or away_l.startswith("jong "):
-        return False
-    return True
-
-
-def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = CACHE_TTL_SECONDS):
-    param_key = tuple(sorted((params or {}).items()))
-    cache_key = (url, param_key)
-    now = time.time()
-
-    if cache_key in API_CACHE:
-        ts, data = API_CACHE[cache_key]
-        if now - ts < ttl:
-            return data
-
-    req_headers = {
-        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
-        "Accept": "application/json",
-        "Connection": "close",
-    }
-    if headers:
-        req_headers.update(headers)
-
-    try:
-        response = requests.get(url, headers=req_headers, params=params, timeout=6)
-        if response.status_code != 200:
-            return {}
-        data = response.json()
-        if data:
-            API_CACHE[cache_key] = (now, data)
-        return data
-    except Exception:
-        return {}
-
-
-def safe_field_text(text: str, max_len: int = 1015) -> str:
-    if len(text) <= max_len:
-        return text
-    cut = text[:max_len]
-    last_nl = cut.rfind("\n")
-    if last_nl > 450:
-        return cut[:last_nl].strip() + "\n…"
-    return cut.strip() + "…"
-
-
-def split_text_chunks(text: str, max_len: int = 3800) -> list[str]:
-    if len(text) <= max_len:
-        return [text]
-    chunks = []
-    current = ""
-    for line in text.split("\n"):
-        if len(current) + len(line) + 1 > max_len:
-            if current.strip():
-                chunks.append(current.strip())
-            current = line + "\n"
-        else:
-            current += line + "\n"
-    if current.strip():
-        chunks.append(current.strip())
-    return chunks
-
-
-def format_swiss_time(timestamp: int, include_date: bool = False) -> str:
-    dt = datetime.fromtimestamp(timestamp, tz=SWISS_TZ)
-    return dt.strftime("%d.%m. %H:%M") if include_date else dt.strftime("%H:%M")
-
-
-def parse_iso_timestamp(iso_str: str) -> int:
-    if not iso_str:
-        return 0
-    try:
-        dt = datetime.fromisoformat(iso_str.replace("Z", "+00:00"))
-        return int(dt.timestamp())
-    except Exception:
-        return 0
-
-
-def parse_kombi_query(query: str) -> tuple[int, str | None, bool, dict | None]:
-    if not query:
-        return 3, None, False, None
-
-    text = query.strip()
-    time_filter = None
-
-    m_from = re.search(r"\bab\s+(\d{1,2})(?::(\d{2}))?(?:\s*uhr)?\b", text, flags=re.IGNORECASE)
-    if m_from:
-        h = int(m_from.group(1))
-        mins = int(m_from.group(2)) if m_from.group(2) else 0
-        if 0 <= h <= 23 and 0 <= mins <= 59:
-            time_filter = {"mode": "from", "hour": h, "minute": mins, "label": f"ab {h:02d}:{mins:02d} Uhr"}
-            text = (text[:m_from.start()] + " " + text[m_from.end():]).strip()
-
-    if not time_filter:
-        m_exact = re.search(r"(?:\bum\s+)?\b(\d{1,2}):(\d{2})(?:\s*uhr)?\b", text, flags=re.IGNORECASE)
-        if m_exact:
-            h = int(m_exact.group(1))
-            mins = int(m_exact.group(2))
-            if 0 <= h <= 23 and 0 <= mins <= 59:
-                mode = "hour" if mins == 0 else "exact"
-                time_filter = {"mode": mode, "hour": h, "minute": mins, "label": f"{h:02d}:{mins:02d} Uhr"}
-                text = (text[:m_exact.start()] + " " + text[m_exact.end():]).strip()
-
-    if not time_filter:
-        m_hour = re.search(r"(?:\bum\s+)?\b(\d{1,2})\s*uhr\b", text, flags=re.IGNORECASE)
-        if m_hour:
-            h = int(m_hour.group(1))
-            if 0 <= h <= 23:
-                time_filter = {"mode": "hour", "hour": h, "minute": None, "label": f"{h:02d}:00 Uhr"}
-                text = (text[:m_hour.start()] + " " + text[m_hour.end():]).strip()
-
-    tokens = [t.strip(",.?!") for t in text.split() if t.strip(",.?!")]
-    anzahl = None
-    goals_only = False
-    remaining_tokens = []
-
-    for tok in tokens:
-        low = tok.lower()
-        if anzahl is None and tok.isdigit():
-            anzahl = int(tok)
-        elif low in MARKET_FOCUS_KEYWORDS:
-            goals_only = True
-        elif low in NATURAL_FILLER_WORDS:
-            continue
-        else:
-            remaining_tokens.append(tok)
-
-    if anzahl is None:
-        anzahl = 4 if (time_filter or remaining_tokens) else 3
-
-    league_filter = " ".join(remaining_tokens).strip() if remaining_tokens else None
-    return anzahl, league_filter, goals_only, time_filter
-
-
-def matches_time_filter(timestamp: int, time_filter: dict) -> bool:
-    if not time_filter:
-        return True
-    dt = datetime.fromtimestamp(timestamp, tz=SWISS_TZ)
-    mode = time_filter["mode"]
-    target_h = time_filter["hour"]
-    target_m = time_filter.get("minute")
-
-    if mode == "hour":
-        return dt.hour == target_h
-    if mode == "exact":
-        return dt.hour == target_h and dt.minute == target_m
-    if mode == "from":
-        return (dt.hour, dt.minute) >= (target_h, target_m or 0)
-    return True
-
-
-# ==============================================================================
-# DATENQUELLEN: ESPN MÄNNER-LIGEN (PARALLEL) + THE ODDS API
-# ==============================================================================
-
-def _fetch_single_espn_league(slug: str, date_yyyymmdd: str) -> list[dict]:
-    """Fragt exakt EINE verifizierte Männer-Liga bei ESPN ab."""
-    league_title, odds_key = ESPN_MENS_LEAGUES[slug]
-    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", params={"dates": date_yyyymmdd})
-    events = data.get("events", []) if isinstance(data, dict) else []
-    if not events:
-        return []
-
-    now_ts = int(time.time()) + 120
-    parsed = []
-
-    for ev in events:
-        status_state = ev.get("status", {}).get("type", {}).get("state", "")
-        if status_state != "pre":
-            continue
-
-        ts = parse_iso_timestamp(ev.get("date", ""))
-        if ts <= now_ts:
-            continue
-
-        season_slug = str(ev.get("season", {}).get("slug", ""))
-        ev_name = str(ev.get("name", ""))
-        comps = ev.get("competitions", [])
-        if not comps:
-            continue
-        comp = comps[0]
-
-        competitors = comp.get("competitors", [])
-        home_c = next((c for c in competitors if c.get("homeAway") == "home"), None)
-        away_c = next((c for c in competitors if c.get("homeAway") == "away"), None)
-        if not home_c or not away_c:
-            continue
-
-        raw_home = home_c.get("team", {}).get("displayName", "")
-        raw_away = away_c.get("team", {}).get("displayName", "")
-        if not raw_home or not raw_away:
-            continue
-
-        if not is_mens_senior_match(f"{slug} {league_title} {season_slug} {ev_name}", raw_home, raw_away):
-            continue
-
-        h_rec = home_c.get("records", [{}])[0].get("summary", "") if home_c.get("records") else ""
-        a_rec = away_c.get("records", [{}])[0].get("summary", "") if away_c.get("records") else ""
-        h_form = home_c.get("form", "")
-        a_form = away_c.get("form", "")
-
-        leaders_info = []
-        for c_item in (home_c, away_c):
-            t_de = to_german_team_name(c_item.get("team", {}).get("displayName", ""))
-            for ld in c_item.get("leaders", []):
-                cat = ld.get("displayName", ld.get("name", ""))
-                top_l = ld.get("leaders", [{}])[0] if ld.get("leaders") else {}
-                ath = top_l.get("athlete", {}).get("displayName", "")
-                val = top_l.get("displayValue", "")
-                if ath and val:
-                    leaders_info.append(f"{t_de} – {cat}: {ath} ({val})")
-
-        parsed.append({
-            "source": "espn",
-            "event_id": str(ev.get("id", "")),
-            "espn_slug": slug,
-            "odds_key": odds_key,
-            "league": league_title,
-            "raw_home": raw_home,
-            "raw_away": raw_away,
-            "home_team": to_german_team_name(raw_home),
-            "away_team": to_german_team_name(raw_away),
-            "timestamp": ts,
-            "home_record": h_rec,
-            "away_record": a_rec,
-            "home_form": h_form,
-            "away_form": a_form,
-            "leaders": leaders_info,
-        })
-
-    return parsed
-
-
-def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
-    if not ODDS_API_KEY:
-        return []
-    now_utc_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    res = cached_get(
-        f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds",
-        params={
-            "apiKey": ODDS_API_KEY,
-            "regions": "eu",
-            "markets": markets,
-            "oddsFormat": "decimal",
-            "commenceTimeFrom": now_utc_iso,
-        },
-    )
-    if not isinstance(res, list):
-        return []
-    now_ts = int(time.time()) + 120
-    return [g for g in res if parse_iso_timestamp(g.get("commence_time", "")) > now_ts]
-
-
-def _fetch_mens_games_from_odds_api() -> list[dict]:
-    """Holt zusätzliche bevorstehende Männer-Fussballspiele direkt aus The Odds API."""
-    raw_games = fetch_odds_for_sport("upcoming", "h2h")
-    results = []
-    for og in raw_games:
-        s_key = str(og.get("sport_key", ""))
-        s_title = str(og.get("sport_title", "Fussball"))
-        if not s_key.startswith("soccer_"):
-            continue
-        raw_home = og.get("home_team", "")
-        raw_away = og.get("away_team", "")
-        if not is_mens_senior_match(f"{s_key} {s_title}", raw_home, raw_away):
-            continue
-
-        ts = parse_iso_timestamp(og.get("commence_time", ""))
-        if ts <= int(time.time()) + 120:
-            continue
-
-        de_league = ODDS_SPORT_TITLE_DE.get(s_key, s_title)
-        results.append({
-            "source": "odds_api",
-            "event_id": "",
-            "espn_slug": "",
-            "odds_key": s_key,
-            "league": de_league,
-            "raw_home": raw_home,
-            "raw_away": raw_away,
-            "home_team": to_german_team_name(raw_home),
-            "away_team": to_german_team_name(raw_away),
-            "timestamp": ts,
-            "home_record": "",
-            "away_record": "",
-            "home_form": "",
-            "away_form": "",
-            "leaders": [],
-        })
-    return results
-
-
-def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
-    """Ruft Männer-Ligen auf ESPN parallel ab + ergänzt Spiele aus The Odds API."""
-    combined = []
-    seen = set()
-
-    tasks = []
-    with ThreadPoolExecutor(max_workers=25) as executor:
-        for offset in days_offsets:
-            dt = datetime.now(SWISS_TZ) + timedelta(days=offset)
-            d_str = dt.strftime("%Y%m%d")
-            for slug in ESPN_MENS_LEAGUES:
-                tasks.append(executor.submit(_fetch_single_espn_league, slug, d_str))
-
-        for future in as_completed(tasks):
-            try:
-                games = future.result()
-                for g in games:
-                    key = f"{g['home_team'].lower()}_{g['away_team'].lower()}_{g['timestamp'] // 3600}"
-                    if key not in seen:
-                        seen.add(key)
-                        combined.append(g)
-            except Exception:
-                continue
-
-    max_ts = int((datetime.now(SWISS_TZ) + timedelta(days=max(days_offsets) + 1)).timestamp())
-    for g in _fetch_mens_games_from_odds_api():
-        if g["timestamp"] > max_ts:
-            continue
-        key = f"{g['home_team'].lower()}_{g['away_team'].lower()}_{g['timestamp'] // 3600}"
-        if key not in seen:
-            seen.add(key)
-            combined.append(g)
-
-    combined.sort(key=lambda x: x["timestamp"])
-    return combined
-
-
-def fetch_espn_standings_summary(slug: str, raw_home: str, raw_away: str) -> tuple[str, str]:
-    if not slug:
-        return "", ""
-    data = cached_get(f"{ESPN_STANDINGS_BASE}/{slug}/standings", ttl=3600)
-    if not isinstance(data, dict):
-        return "", ""
-
-    home_info = ""
-    away_info = ""
-    h_kw = raw_home.split()[0].lower()
-    a_kw = raw_away.split()[0].lower()
-
-    def scan_entries(entries):
-        nonlocal home_info, away_info
-        for entry in entries:
-            t_name = entry.get("team", {}).get("displayName", "").lower()
-            stats_map = {s.get("name"): s.get("displayValue", s.get("value", "")) for s in entry.get("stats", [])}
-            summary_txt = (
-                f"Platz {stats_map.get('rank', '?')} | {stats_map.get('gamesPlayed', '?')} Sp. "
-                f"({stats_map.get('wins', '?')}S-{stats_map.get('ties', '?')}U-{stats_map.get('losses', '?')}N) | "
-                f"Tore {stats_map.get('pointsFor', '?')}:{stats_map.get('pointsAgainst', '?')} | "
-                f"Punkte: {stats_map.get('points', '?')}"
-            )
-            if not home_info and (raw_home.lower() in t_name or h_kw in t_name):
-                home_info = summary_txt
-            if not away_info and (raw_away.lower() in t_name or a_kw in t_name):
-                away_info = summary_txt
-
-    for child in data.get("children", []):
-        entries = child.get("standings", {}).get("entries", [])
-        scan_entries(entries)
-    if not home_info and not away_info and data.get("standings"):
-        scan_entries(data.get("standings", {}).get("entries", []))
-
-    return home_info, away_info
-
-
-def fetch_espn_match_details(slug: str, event_id: str) -> dict:
-    if not slug or not event_id:
-        return {}
-    data = cached_get(f"{ESPN_BASE}/{slug}/summary", params={"event": event_id}, ttl=900)
-    if not isinstance(data, dict):
-        return {}
-
-    rosters = {}
-    for r_team in data.get("rosters", []):
-        t_name = r_team.get("team", {}).get("displayName", "")
-        players = []
-        for ath in r_team.get("roster", [])[:18]:
-            a_obj = ath.get("athlete", {})
-            p_name = a_obj.get("displayName", "")
-            pos = ath.get("position", {}).get("abbreviation", "")
-            if p_name and pos != "G":
-                players.append(f"{p_name} ({pos})")
-        if t_name and players:
-            rosters[t_name] = players
-
-    injuries = []
-    for inj_team in data.get("injuries", []):
-        t_de = to_german_team_name(inj_team.get("team", {}).get("displayName", ""))
-        for item in inj_team.get("injuries", [])[:5]:
-            p_name = item.get("athlete", {}).get("displayName", "")
-            status = item.get("status", "Fraglich")
-            if p_name:
-                injuries.append(f"{p_name} ({t_de}: {status})")
-
-    return {"rosters": rosters, "injuries": injuries}
-
-
-# ==============================================================================
-# KERNFUNKTIONEN FÜR DISCORD-BEFEHLE
-# ==============================================================================
-
-def fetch_today_matches(filter_query: str = None) -> list[str]:
-    today_date = datetime.now(SWISS_TZ).date()
-    games = get_upcoming_matches_for_days([0])
-    search_term = normalize_filter_term(filter_query)
-
-    grouped = {}
-    for g in games:
-        ts = g["timestamp"]
-        if datetime.fromtimestamp(ts, tz=SWISS_TZ).date() != today_date:
-            continue
-
-        searchable = f"{g['league']} {g['raw_home']} {g['home_team']} {g['raw_away']} {g['away_team']}".lower()
-        if search_term and search_term not in searchable:
-            continue
-
-        kickoff = format_swiss_time(ts, include_date=False)
-        grouped.setdefault(g["league"], []).append((ts, f"• **{kickoff}** | {g['home_team']} vs. {g['away_team']}"))
-
-    if not grouped:
-        return []
-
-    chunks = []
-    current_chunk = ""
-    for league_header in sorted(grouped.keys()):
-        league_games = sorted(grouped[league_header], key=lambda x: x[0])
-        block = f"\n**🏆 {league_header}**\n" + "\n".join(x[1] for x in league_games) + "\n"
-
-        if len(current_chunk) + len(block) > 3600:
-            if current_chunk:
-                chunks.append(current_chunk.strip())
-            current_chunk = block
-        else:
-            current_chunk += block
-
-    if current_chunk.strip():
-        chunks.append(current_chunk.strip())
-
-    return chunks
-
-
-def fetch_match_data(team_query: str):
-    q_lower = team_query.lower().strip()
-
-    # Zuerst heute + morgen prüfen (schnell: 70 Requests), nur bei Bedarf bis Tag 4 erweitern
-    matched_game = None
-    for day_batch in ([0, 1], [2, 3, 4]):
-        upcoming_batch = get_upcoming_matches_for_days(day_batch)
-        for g in upcoming_batch:
-            haystack = f"{g['raw_home']} {g['home_team']} {g['raw_away']} {g['away_team']}".lower()
-            if q_lower in haystack:
-                matched_game = g
-                break
-        if matched_game:
-            break
-
-    if not matched_game:
-        return None, f"Kein bevorstehendes Männer-Spiel für **{team_query}** in den nächsten Tagen gefunden."
-
-    # Tabelle, Details und Quoten parallel laden
-    sport_key = matched_game["odds_key"] or "upcoming"
-    with ThreadPoolExecutor(max_workers=3) as executor:
-        f_standings = executor.submit(
-            fetch_espn_standings_summary,
-            matched_game["espn_slug"],
-            matched_game["raw_home"],
-            matched_game["raw_away"],
-        )
-        f_details = executor.submit(
-            fetch_espn_match_details,
-            matched_game["espn_slug"],
-            matched_game["event_id"],
-        )
-        f_odds = executor.submit(fetch_odds_for_sport, sport_key, "h2h,totals")
-
-        home_table, away_table = f_standings.result()
-        details = f_details.result()
-        odds_res = f_odds.result()
-
-    if not odds_res and sport_key != "upcoming":
-        odds_res = fetch_odds_for_sport("upcoming", "h2h,totals")
-
-    best_odds = {"1": 0.0, "X": 0.0, "2": 0.0}
-    totals_odds = {"line": 2.5, "over": 0.0, "under": 0.0}
-    h_kw = matched_game["raw_home"].split()[0].lower()
-    a_kw = matched_game["raw_away"].split()[0].lower()
-
-    for game in odds_res:
-        g_home = game.get("home_team", "").lower()
-        g_away = game.get("away_team", "").lower()
-        if h_kw in g_home or a_kw in g_away:
-            for bookie in game.get("bookmakers", []):
-                for market in bookie.get("markets", []):
-                    if market["key"] == "h2h":
-                        for outcome in market["outcomes"]:
-                            name = outcome["name"].lower()
-                            price = float(outcome["price"])
-                            if name == "draw":
-                                best_odds["X"] = max(best_odds["X"], price)
-                            elif h_kw in name:
-                                best_odds["1"] = max(best_odds["1"], price)
-                            elif a_kw in name:
-                                best_odds["2"] = max(best_odds["2"], price)
-                    elif market["key"] == "totals":
-                        for outcome in market["outcomes"]:
-                            point = outcome.get("point", 2.5)
-                            price = float(outcome["price"])
-                            if outcome["name"].lower() == "over":
-                                totals_odds["line"] = point
-                                totals_odds["over"] = max(totals_odds["over"], price)
-                            elif outcome["name"].lower() == "under":
-                                totals_odds["under"] = max(totals_odds["under"], price)
-            break
-
-    rosters = details.get("rosters", {})
-    home_roster = rosters.get(matched_game["raw_home"], [])
-    away_roster = rosters.get(matched_game["raw_away"], [])
-
-    payload = {
-        "match": f"{matched_game['home_team']} vs. {matched_game['away_team']}",
-        "home_team": matched_game["home_team"],
-        "away_team": matched_game["away_team"],
-        "league": matched_game["league"],
-        "kickoff": format_swiss_time(matched_game["timestamp"], include_date=True) + " Uhr",
-        "home_table": home_table or f"Bilanz: {matched_game['home_record'] or 'k.A.'}",
-        "away_table": away_table or f"Bilanz: {matched_game['away_record'] or 'k.A.'}",
-        "home_form": matched_game["home_form"] or "k.A.",
-        "away_form": matched_game["away_form"] or "k.A.",
-        "leaders": matched_game["leaders"],
-        "home_roster": home_roster,
-        "away_roster": away_roster,
-        "injuries": details.get("injuries", []),
-        "best_odds": best_odds,
-        "totals_odds": totals_odds,
-    }
-    return payload, None
-
-
-def run_gemini(prompt: str) -> str:
-    """Aktuelle Gemini-Flash-Modelle mit automatischer Modell-Erkennung als Fallback."""
-    models_to_try = [
-        "gemini-3-flash-preview",
-        "gemini-3.1-flash-lite-preview",
-        "gemini-2.5-flash",
-        "gemini-3.5-flash",
-        "gemini-3.5-flash-lite",
-    ]
-    last_error = ""
-    gen_config = types.GenerateContentConfig(temperature=0.4)
-
-    def try_models(model_list):
-        nonlocal last_error
-        for model_name in model_list:
-            for _ in range(2):
-                try:
-                    response = ai_client.models.generate_content(
-                        model=model_name,
-                        contents=prompt,
-                        config=gen_config,
-                    )
-                    if response and response.text:
-                        return response.text.strip()
-                except Exception as e:
-                    last_error = str(e)
-                    print(f"[Gemini Fehler mit {model_name}]: {last_error}")
-                    if "503" in last_error or "UNAVAILABLE" in last_error:
-                        time.sleep(2)
-                        continue
-                    break
-        return None
-
-    result = try_models(models_to_try)
-    if result:
-        return result
-
-    # Automatischer Fallback: Aktive Flash-Modelle direkt vom API-Key abfragen
-    try:
-        dynamic_models = []
-        for m in ai_client.models.list():
-            m_name = getattr(m, "name", "") or ""
-            actions = getattr(m, "supported_actions", []) or []
-            low = m_name.lower()
-            if (
-                "gemini" in low
-                and "flash" in low
-                and not any(x in low for x in ("embedding", "tts", "image", "audio", "live"))
-                and (not actions or "generateContent" in actions)
-            ):
-                clean_name = m_name.replace("models/", "")
-                if clean_name not in models_to_try:
-                    dynamic_models.append(clean_name)
-
-        if dynamic_models:
-            result = try_models(dynamic_models[:4])
-            if result:
-                return result
-    except Exception as e:
-        last_error = str(e)
-
-    return f"⚠️ KI-Antwort hat zu lange gedauert oder Server ist ausgelastet. Bitte nochmal testen.\n*(Details: {last_error[:140]})*"
-
-
-def generate_ai_analysis(data: dict) -> tuple[str, str, str, str]:
-    prompt = f"""
-Du bist der weltbeste, kompromissloseste Sportwetten-Kritiker und Syndikats-Analyst für **Sporttip (Swisslos, Deutschschweiz)**.
-Du kennst JEDEN einzelnen Wettmarkt auf Sporttip auswendig und nennst ausschliesslich die **deutschen Sporttip-Teamnamen** sowie die **exakten deutschen Sporttip-Marktbezeichnungen**.
-
-Spiel: {data['match']} ({data['league']})
-Team 1 (Heim): {data['home_team']}
-Team 2 (Gast): {data['away_team']}
-Anstoss: {data['kickoff']}
-Beste Markt-Quoten (1 / X / 2): {data['best_odds']} (0.0 = noch keine Quote verfügbar)
-Over/Under Tore Quoten: {data['totals_odds']}
-
-DATEN TEAM 1 ({data['home_team']}):
-Tabelle & Tore: {data['home_table']} | Aktuelle Form: {data['home_form']}
-Kader-Feldspieler: {data['home_roster'] if data['home_roster'] else 'Aktueller Männer-Profikader'}
-
-DATEN TEAM 2 ({data['away_team']}):
-Tabelle & Tore: {data['away_table']} | Aktuelle Form: {data['away_form']}
-Kader-Feldspieler: {data['away_roster'] if data['away_roster'] else 'Aktueller Männer-Profikader'}
-
-TOP-SCORER / LEADERS: {data['leaders'] if data['leaders'] else 'Keine separaten Leader-Tags'}
-VERLETZUNGEN / AUSFÄLLE: {data['injuries'] if data['injuries'] else 'Keine gemeldet'}
-
-EXAKTE DEUTSCHE SPORTTIP-MÄRKTE (SWISSLOS):
-- **Haupt- & Absicherungsmärkte:** `Endergebnis` (1/X/2), `Endergebnis - Vorzeitige Auszahlung (2up)`, `Doppelte Chance` (1X/X2/12), `2-Weg (bei Unentschieden Einsatz zurück)`, `Handicap` / `2-Weg Handicap`
-- **Tore & Beide Teams:** `Over/Under Tore` (Over/Under 1.5, 2.5, 3.5), `Erzielen beide Teams ein Tor?` (Ja/Nein), `Beide Teams erzielen ein Tor + Over/Under 2.5`, `Team 1 - Over/Under Tore` ({data['home_team']}), `Team 2 - Over/Under Tore` ({data['away_team']})
-- **Kombi-Märkte:** `1-X-2 und Over/Under 1.5`, `1-X-2 und Over/Under 2.5`, `1-X-2 und beide Teams erzielen ein Tor`, `Doppelte Chance und Over/Under 1.5`, `Doppelte Chance und Over/Under 2.5`, `Doppelte Chance und beide Teams erzielen ein Tor`
-- **Zu-Null & Halbzeit:** `Team 1 ohne Gegentor`, `Team 2 ohne Gegentor`, `Gewinnt Team 1 zu Null?`, `Gewinnt Team 2 zu Null?`, `Gewinnt Team 1 mindestens eine Halbzeit?`, `Gewinnt Team 2 mindestens eine Halbzeit?`, `Wer gewinnt die 1. Halbzeit?`, `1. Halbzeit - Over/Under Tore`
-- **Spieler-Märkte:** `Spieler erzielt ein Tor` und `Spieler Torvorlagen`
-*(KEINE Eckbälle und KEINE Karten vorschlagen!)*
-
-Antworte in VIER klar getrennten Blöcken, getrennt durch exakt diese Trennlinien:
-===WETTSCHEIN===
-===TORE_SPIELER===
-===VORLAGEN_SPIELER===
-
-Block 1 (Gnadenloser Kritiker-Check & Quoten-Analyse, maximal 1900 Zeichen):
-🏠 **{data['home_team']} (Team 1 – Heim):**
-• Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
-
-✈️ **{data['away_team']} (Team 2 – Auswärts):**
-• Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
-
-🔍 **Kritiker-Urteil & Value-Check:**
-• Wo liegt die Falle in diesem Spiel? Vergleich der impliziten Quoten-Wahrscheinlichkeit (1 / Quote * 100) mit der sportlichen Realität.
-
-===WETTSCHEIN===
-
-Block 2 (Die 3 besten Sporttip-Märkte für dieses Spiel, maximal 950 Zeichen):
-1️⃣ **[Exakter Sporttip-Markt]:** **[Konkreter Tipp mit deutschem Teamnamen]** *(Risiko: Niedrig/Mittel/Hoch)*
-• **Erklärung & Wieso:** [Kurze Erklärung der Wettart + Begründung]
-
-2️⃣ **[Exakter Sporttip-Markt]:** **[Konkreter Tipp]**
-• **Erklärung & Wieso:** [Bedeutung + Tor-/Gegentor-Begründung]
-
-3️⃣ **[Exakter Sporttip-Spezialmarkt]:** **[Konkreter Tipp mit deutschem Teamnamen]**
-• **Erklärung & Wieso:** [Warum dieser Kombi-/Halbzeit-Markt auf Sporttip den besten Value liefert]
-
-===TORE_SPIELER===
-
-Block 3 (Sporttip-Markt «Spieler erzielt ein Tor» – 3 fitte Männer-Profis, maximal 900 Zeichen):
-1. **[Spielername]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [Torgefahr, Elfmeter/Standards, Rolle im Team & gegnerische Abwehr]
-2. **[Spielername 2]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [1 kurzer Satz Begründung]
-3. **[Spielername 3]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [1 kurzer Satz Begründung]
-
-===VORLAGEN_SPIELER===
-
-Block 4 (Sporttip-Markt «Spieler Torvorlagen» – 3 fitte Männer-Profis, maximal 900 Zeichen):
-1. **[Spielername]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [Spielmacher-Rolle, Flanken/Standards & Assist-Risiko]
-2. **[Spielername 2]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [1 kurzer Satz Begründung]
-3. **[Spielername 3]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [1 kurzer Satz Begründung]
-
-Verzichte auf Floskeln oder Gewinngarantien.
-"""
-    text = run_gemini(prompt)
-    if "===WETTSCHEIN===" in text and "===TORE_SPIELER===" in text and "===VORLAGEN_SPIELER===" in text:
-        part1, rest1 = text.split("===WETTSCHEIN===", 1)
-        part2, rest2 = rest1.split("===TORE_SPIELER===", 1)
-        part3, part4 = rest2.split("===VORLAGEN_SPIELER===", 1)
-        return part1.strip(), part2.strip(), part3.strip(), part4.strip()
-    return text.strip(), "Siehe Analyse oben.", "Siehe Analyse oben.", "Siehe Analyse oben."
-
-
-def build_kombi_ticket(count: int, league_filter: str = None, goals_only: bool = False, time_filter: dict = None) -> tuple[str, int]:
-    search_term = normalize_filter_term(league_filter)
-
-    initial_days = [0, 1] if search_term else [0]
-    all_games = get_upcoming_matches_for_days(initial_days)
-
-    def filter_games(game_list):
-        matched = []
-        for g in game_list:
-            if time_filter and not matches_time_filter(g["timestamp"], time_filter):
-                continue
-            searchable = f"{g['league']} {g['raw_home']} {g['home_team']} {g['raw_away']} {g['away_team']}".lower()
-            if search_term and search_term not in searchable:
-                continue
-            matched.append(g)
-        return matched
-
-    matching_games = filter_games(all_games)
-    if len(matching_games) < count:
-        all_games = get_upcoming_matches_for_days([0, 1, 2])
-        matching_games = filter_games(all_games)
-
-    if not matching_games:
-        filter_parts = []
-        if time_filter:
-            filter_parts.append(f"**{time_filter['label']}**")
-        if league_filter:
-            filter_parts.append(f"**{league_filter}**")
-        if filter_parts:
-            return f"In den nächsten 3 Tagen wurden keine bevorstehenden Männer-Spiele für {' in '.join(filter_parts)} gefunden.", 0
-        return "Aktuell stehen keine bevorstehenden Spiele für eine Kombi an.", 0
-
-    active_odds_keys = list({g["odds_key"] for g in matching_games if g["odds_key"]})[:8] + ["upcoming"]
-    all_odds_games = []
-    with ThreadPoolExecutor(max_workers=9) as executor:
-        futures = [executor.submit(fetch_odds_for_sport, s_key, "h2h,totals") for s_key in active_odds_keys]
-        for f in as_completed(futures):
-            all_odds_games.extend(f.result())
-
-    candidates_with_odds = []
-    candidates_without_odds = []
-
-    for g in matching_games:
-        h_kw = g["raw_home"].split()[0].lower()
-        a_kw = g["raw_away"].split()[0].lower()
-
-        matched_odds = None
-        for og in all_odds_games:
-            if h_kw in og.get("home_team", "").lower() or a_kw in og.get("away_team", "").lower():
-                h2h = {"1": 0.0, "X": 0.0, "2": 0.0}
-                totals = {"line": 2.5, "over": 0.0, "under": 0.0}
-                for b in og.get("bookmakers", []):
-                    for m in b.get("markets", []):
-                        if m["key"] == "h2h":
-                            for o in m["outcomes"]:
-                                n = o["name"].lower()
-                                p = float(o["price"])
-                                if n == "draw":
-                                    h2h["X"] = max(h2h["X"], p)
-                                elif h_kw in n:
-                                    h2h["1"] = max(h2h["1"], p)
-                                elif a_kw in n:
-                                    h2h["2"] = max(h2h["2"], p)
-                        elif m["key"] == "totals":
-                            for o in m["outcomes"]:
-                                pt = o.get("point", 2.5)
-                                p = float(o["price"])
-                                if o["name"].lower() == "over":
-                                    totals["line"] = pt
-                                    totals["over"] = max(totals["over"], p)
-                                elif o["name"].lower() == "under":
-                                    totals["under"] = max(totals["under"], p)
-                if h2h["1"] > 0:
-                    matched_odds = {
-                        "1": h2h["1"],
-                        "X": h2h["X"],
-                        "2": h2h["2"],
-                        "line": totals["line"],
-                        "over": totals["over"],
-                        "under": totals["under"],
-                    }
-                break
-
-        entry = {
-            "ts": g["timestamp"],
-            "match": f"{g['home_team']} vs. {g['away_team']}",
-            "league": g["league"],
-            "kickoff": format_swiss_time(g["timestamp"], include_date=True),
-            "home_record": g["home_record"],
-            "away_record": g["away_record"],
-            "home_form": g["home_form"],
-            "away_form": g["away_form"],
-            "odds": matched_odds,
+from fastapi import FastAPI, Query
+from fastapi.responses import HTMLResponse, JSONResponse
+
+
+def create_app(engine) -> FastAPI:
+    app = FastAPI(title="Sporttip Profi-Kritiker Web-App")
+
+    @app.get("/", response_class=HTMLResponse)
+    async def index():
+        return HTMLResponse(content=HTML_PAGE)
+
+    @app.get("/api/matches")
+    async def api_matches(
+        days: str = Query("0"),
+        league: str = Query(""),
+        q: str = Query(""),
+    ):
+        days_map = {
+            "0": [0],
+            "1": [1],
+            "3": [0, 1, 2],
         }
-        if matched_odds:
-            candidates_with_odds.append(entry)
-        else:
-            candidates_without_odds.append(entry)
+        offsets = days_map.get(days, [0])
+        games = await asyncio.to_thread(engine.get_upcoming_matches_for_days, offsets)
 
-    candidates = candidates_with_odds + candidates_without_odds
-    actual_count = min(count, len(candidates))
+        available_leagues = sorted({g["league"] for g in games if g.get("league")})
+        search_term = engine.normalize_filter_term(q) if q else ""
 
-    note_prefix = ""
-    if count > len(candidates):
-        scope_bits = []
-        if time_filter:
-            scope_bits.append(f"um **{time_filter['label']}**")
-        if league_filter:
-            scope_bits.append(f"in **{league_filter}**")
-        scope_txt = " ".join(scope_bits) if scope_bits else "aktuell"
-        note_prefix = f"ℹ️ *Hinweis: Es stehen insgesamt **{len(candidates)}** bevorstehende Spiele {scope_txt} an – ich habe dir daraus die maximale **{actual_count}er-Kombi** gebaut.*\n\n"
+        filtered = []
+        for g in games:
+            if league and g["league"] != league:
+                continue
+            if search_term:
+                blob = f"{g['league']} {g['raw_home']} {g['home_team']} {g['raw_away']} {g['away_team']}".lower()
+                if search_term not in blob:
+                    continue
 
-    shortlist = candidates[:min(actual_count + 4, 22)]
+            filtered.append({
+                "match": f"{g['home_team']} vs. {g['away_team']}",
+                "home_team": g["home_team"],
+                "away_team": g["away_team"],
+                "raw_home": g["raw_home"],
+                "home_logo": g.get("home_logo", ""),
+                "away_logo": g.get("away_logo", ""),
+                "home_color": g.get("home_color", "#e11d48"),
+                "away_color": g.get("away_color", "#3b82f6"),
+                "venue_name": g.get("venue_name", ""),
+                "venue_city": g.get("venue_city", ""),
+                "league": g["league"],
+                "kickoff": engine.format_swiss_time(g["timestamp"], include_date=True) + " Uhr",
+                "home_record": g.get("home_record", ""),
+                "away_record": g.get("away_record", ""),
+                "home_form": g.get("home_form", ""),
+                "away_form": g.get("away_form", ""),
+            })
 
-    enriched_list = []
-    for c in shortlist:
-        if c["odds"]:
-            o = c["odds"]
-            odds_info = f"1/X/2: {o['1']} / {o['X']} / {o['2']} | Over {o['line']}: {o['over']} / Under {o['line']}: {o['under']}"
-        else:
-            odds_info = "Quoten: Aus Statistik/Stärkeverhältnis ableiten"
+        return {"matches": filtered, "leagues": available_leagues}
 
-        stats_info = f"Bilanz Heim: {c['home_record'] or '?'} (Form: {c['home_form'] or '?'}) | Bilanz Gast: {c['away_record'] or '?'} (Form: {c['away_form'] or '?'})"
-        enriched_list.append(f"- {c['kickoff']} | {c['match']} ({c['league']}) | {odds_info} | {stats_info}")
+    @app.get("/api/analyse")
+    async def api_analyse(team: str = Query(...)):
+        data, error = await asyncio.to_thread(engine.fetch_match_data, team)
+        if error:
+            return JSONResponse(status_code=404, content={"error": error})
 
-    focus_parts = []
-    if time_filter:
-        focus_parts.append(f"Anstosszeit: **{time_filter['label']}**")
-    if league_filter:
-        focus_parts.append(f"Wettbewerb: **{league_filter}**")
-    league_instruction = " | ".join(focus_parts) if focus_parts else "Wettbewerb-Fokus: Bevorstehende Spiele."
-
-    if goals_only:
-        market_mix_rule = (
-            "- **NUR SPORTTIP TOR-MÄRKTE NUTZEN:** Wähle für jedes Spiel ausschliesslich einen dieser Sporttip-Märkte:\n"
-            "  • `Over/Under Tore` (Over 1.5 / Over 2.5 / Under 2.5 / Under 3.5)\n"
-            "  • `Erzielen beide Teams ein Tor?` (Ja / Nein)\n"
-            "  • `Beide Teams erzielen ein Tor + Over/Under 2.5`\n"
-            "  • `Team 1 - Over/Under Tore` oder `Team 2 - Over/Under Tore` (Over 1.5)\n"
-            "  • `1. Halbzeit - Over/Under Tore` (Over 0.5)"
-        )
-    else:
-        market_mix_rule = (
-            "- **ALLE DEUTSCHEN SPORTTIP-MÄRKTE AUSNUTZEN & MISCHEN (NICHT NUR ENDERGEBNIS!):** Wähle pro Spiel den besten Markt aus Sporttips echtem Angebot:\n"
-            "  • `Endergebnis` (1/2) oder `Endergebnis - Vorzeitige Auszahlung (2up)` (bei 2 Toren Vorsprung sofort gewonnen)\n"
-            "  • `Doppelte Chance` (1X/X2) – Gewinn bei Sieg oder Unentschieden\n"
-            "  • `2-Weg (bei Unentschieden Einsatz zurück)` – bei Sieg Geld, bei Remis Einsatz zurück\n"
-            "  • `Over/Under Tore` (Over 1.5 / Over 2.5 / Under 2.5 / Under 3.5)\n"
-            "  • `Erzielen beide Teams ein Tor?` (Ja/Nein)\n"
-            "  • `Doppelte Chance und Over/Under 1.5` oder `1-X-2 und Over/Under 2.5`\n"
-            "  • `Team 1 - Over/Under Tore` / `Team 2 - Over/Under Tore` (Over 1.5)\n"
-            "  • `Gewinnt Team 1 mindestens eine Halbzeit?` (Ja) oder `1. Halbzeit - Over/Under Tore` (Over 0.5)"
+        analysis_text, bets_text, goal_players_text, assist_players_text = await asyncio.to_thread(
+            engine.generate_ai_analysis, data
         )
 
-    prompt = f"""
-Du bist der weltbeste, strengste Sportwetten-Kritiker für **Sporttip (Swisslos, Deutschschweiz)**.
-Baue aus den folgenden bevorstehenden Spielen eine gnadenlos durchdachte **{actual_count}er-Kombiwette** mit den stärksten, treffsichersten Picks.
-{league_instruction}
+        return {
+            "data": data,
+            "analysis": analysis_text,
+            "bets": bets_text,
+            "goal_players": goal_players_text,
+            "assist_players": assist_players_text,
+        }
 
-Verfügbare Spiele (bereits mit deutschen Sporttip-Teamnamen):
-{chr(10).join(enriched_list)}
+    @app.get("/api/kombi")
+    async def api_kombi(
+        count: int = Query(4, ge=2, le=15),
+        league: str = Query(""),
+        time_str: str = Query(""),
+        goals_only: bool = Query(False),
+    ):
+        time_filter = None
+        if time_str.strip():
+            _, _, _, time_filter = engine.parse_kombi_query(time_str.strip())
 
-KRITIKER- & SPORTTIP-REGELN:
-- Wähle exakt **{actual_count}** verschiedene Spiele aus der Liste oben.
-- Verwende ausschliesslich die **deutschen Teamnamen** aus der Liste oben!
-{market_mix_rule}
-- Nenne bei JEDEM Spiel den **exakten Sporttip-Marktnamen**, den **konkreten Tipp mit deutschem Teamnamen** UND schreibe kurz dazu, **was die Wette bedeutet**!
-- Keine Eckbälle, keine Karten.
-- Gib pro Spiel die realistische Einzelquote an und multipliziere am Ende alle {actual_count} Einzelquoten korrekt zur **Gesamtquote**!
+        league_filter = league.strip() if league.strip() else None
+        result, actual_count = await asyncio.to_thread(
+            engine.build_kombi_ticket, count, league_filter, goals_only, time_filter
+        )
+        return {"result": result, "actual_count": actual_count}
 
-Format (halte jeden Eintrag kompakt auf 2 Zeilen, damit alle {actual_count} Spiele sauber Platz haben):
-**1. [Heimteam DE] vs. [Auswärtsteam DE]** ([Datum & Uhrzeit]) → **[Sporttip-Markt]: [Konkreter Tipp]** *(Quote: ~X.XX)*
-• **Erklärung & Kritiker-Check:** [Kurze Bedeutung der Wette, z. B. "Bei Sieg Geld, bei Remis Einsatz zurück" oder "Mindestens 2 Tore im Spiel"] – [1 knapper Satz Statistik-Begründung]
+    @app.get("/api/value")
+    async def api_value():
+        result = await asyncio.to_thread(engine.scan_sharp_money)
+        return {"result": result}
 
-(Weiter fortlaufend bis **{actual_count}.** ...)
+    return app
 
-💰 **Geschätzte Gesamtquote:** ~**XX.XX**
-🧠 **Kritiker-Fazit:** [Ehrliche Einschätzung zur Trefferwahrscheinlichkeit & Risiko dieser {actual_count}er-Kombi]
+
+HTML_PAGE = r"""<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <meta name="theme-color" content="#070b12" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Sporttip Profi-Kritiker & Match-Center</title>
+  <style>
+    :root {
+      --bg: #070b12;
+      --surface: #0f1623;
+      --surface-2: #151f30;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.28);
+      --accent: #e11d48;
+      --accent-glow: rgba(225, 29, 72, 0.32);
+      --green: #10b981;
+      --gold: #f59e0b;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top center, #111b2e 0%, var(--bg) 52%);
+      color: var(--text);
+      line-height: 1.5;
+      min-height: 100vh;
+      padding-bottom: 90px;
+    }
+
+    /* HEADER */
+    header {
+      background: rgba(7, 11, 18, 0.82);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
+      border-bottom: 1px solid var(--border);
+      padding: 14px 20px;
+      position: sticky;
+      top: 0;
+      z-index: 40;
+    }
+    .header-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 12px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 800;
+      font-size: 1.18rem;
+      letter-spacing: -0.02em;
+    }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #e11d48, #9f1239);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.1rem;
+      box-shadow: 0 4px 14px var(--accent-glow);
+    }
+    .brand-badge {
+      background: rgba(225, 29, 72, 0.16);
+      color: #fda4af;
+      border: 1px solid rgba(225, 29, 72, 0.35);
+      font-size: 0.7rem;
+      padding: 2px 8px;
+      border-radius: 6px;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 0.78rem;
+      font-weight: 600;
+      color: #6ee7b7;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.3);
+      padding: 5px 11px;
+      border-radius: 999px;
+      white-space: nowrap;
+    }
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 8px #10b981;
+    }
+
+    /* NAVIGATION */
+    .nav-tabs {
+      max-width: 1120px;
+      margin: 16px auto 0;
+      padding: 0 16px;
+      display: flex;
+      gap: 8px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .nav-tabs::-webkit-scrollbar { display: none; }
+    .tab-btn {
+      background: var(--surface);
+      color: var(--muted);
+      border: 1px solid var(--border);
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 0.88rem;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.18s ease;
+    }
+    .tab-btn:hover {
+      color: var(--text);
+      border-color: var(--border-strong);
+    }
+    .tab-btn.active {
+      background: linear-gradient(135deg, #e11d48, #be123c);
+      color: #fff;
+      border-color: transparent;
+      box-shadow: 0 6px 18px var(--accent-glow);
+    }
+
+    /* LAYOUT */
+    main {
+      max-width: 1120px;
+      margin: 18px auto;
+      padding: 0 16px;
+    }
+    .panel { display: none; animation: fadeIn 0.2s ease; }
+    .panel.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
+    .filter-bar {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      background: var(--surface);
+      padding: 16px;
+      border-radius: 16px;
+      border: 1px solid var(--border);
+      margin-bottom: 20px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+    }
+    label {
+      display: block;
+      font-size: 0.74rem;
+      color: var(--muted);
+      margin-bottom: 5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+    }
+    select, input[type="text"], input[type="number"] {
+      width: 100%;
+      background: #080d16;
+      color: var(--text);
+      border: 1px solid var(--border);
+      padding: 11px 13px;
+      border-radius: 10px;
+      font-size: 0.92rem;
+      outline: none;
+      transition: border-color 0.15s;
+    }
+    select:focus, input:focus { border-color: var(--accent); }
+
+    .btn {
+      background: linear-gradient(135deg, #e11d48, #be123c);
+      color: #fff;
+      border: none;
+      padding: 11px 18px;
+      border-radius: 10px;
+      font-weight: 700;
+      font-size: 0.9rem;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      transition: transform 0.12s, box-shadow 0.15s;
+      box-shadow: 0 4px 14px rgba(225, 29, 72, 0.25);
+    }
+    .btn:hover {
+      transform: translateY(-1px);
+      box-shadow: 0 6px 20px rgba(225, 29, 72, 0.38);
+    }
+    .btn-secondary {
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
+      color: var(--text);
+      box-shadow: none;
+    }
+    .btn-secondary:hover {
+      background: #1e293b;
+      box-shadow: none;
+    }
+    .btn-sm { padding: 8px 13px; font-size: 0.82rem; border-radius: 9px; }
+
+    /* MATCH CARDS */
+    .matches-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+      gap: 14px;
+    }
+    .match-card {
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(180deg, var(--surface) 0%, #0b111d 100%);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 14px;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+    }
+    .match-card::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--club-home, #e11d48), var(--club-away, #3b82f6));
+      opacity: 0.85;
+    }
+    .match-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+    }
+    .match-meta {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      font-size: 0.76rem;
+      color: var(--muted);
+      gap: 8px;
+    }
+    .kickoff-badge {
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      padding: 3px 8px;
+      border-radius: 6px;
+      font-weight: 700;
+      white-space: nowrap;
+    }
+    .teams-showcase {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      margin: 2px 0;
+    }
+    .team-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .team-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .team-crest {
+      width: 28px;
+      height: 28px;
+      object-fit: contain;
+      flex-shrink: 0;
+      filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4));
+    }
+    .crest-fallback {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75rem;
+      font-weight: 800;
+      color: var(--muted);
+      flex-shrink: 0;
+    }
+    .team-name {
+      font-size: 1rem;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .team-rec {
+      font-size: 0.75rem;
+      color: var(--muted);
+      background: rgba(255,255,255,0.04);
+      padding: 2px 7px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+    .stadium-line {
+      font-size: 0.77rem;
+      color: var(--muted);
+      display: flex;
+      align-items: center;
+      gap: 5px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.08);
+    }
+
+    /* RESULT BOXES */
+    .result-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 16px;
+      padding: 20px;
+      margin-top: 16px;
+    }
+    .result-section {
+      background: #0a101b;
+      border: 1px solid var(--border);
+      border-radius: 13px;
+      padding: 16px;
+      margin-top: 14px;
+    }
+    .result-section h3 {
+      font-size: 0.96rem;
+      color: var(--gold);
+      margin-bottom: 10px;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .formatted-text {
+      font-size: 0.92rem;
+      color: #e2e8f0;
+      line-height: 1.62;
+    }
+    .formatted-text p { margin-bottom: 8px; }
+    .formatted-text p:last-child { margin-bottom: 0; }
+    .badge-safe {
+      background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .badge-mid {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .badge-risk {
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+
+    /* SPORTTIP BET CARDS INSIDE MODAL */
+    .bet-pick-card {
+      background: linear-gradient(135deg, #101929 0%, #0d1422 100%);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--green);
+      border-radius: 11px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .bet-pick-card:last-child { margin-bottom: 0; }
+
+    /* STADIUM HERO MODAL */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 6, 12, 0.86);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index: 100;
+      overflow-y: auto;
+      padding: 16px 12px 40px;
+    }
+    .modal-overlay.open { display: block; }
+    .modal-card {
+      max-width: 820px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .stadium-hero {
+      position: relative;
+      min-height: 235px;
+      background: #090e18;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 20px 22px;
+      overflow: hidden;
+    }
+    .stadium-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      filter: brightness(0.45) contrast(1.08);
+      transform: scale(1.02);
+    }
+    .stadium-gradient-overlay {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 20% 20%, var(--hero-accent, rgba(225,29,72,0.35)), transparent 60%),
+        linear-gradient(180deg, rgba(7,11,18,0.45) 0%, rgba(15,22,35,0.96) 100%);
+    }
+    .hero-top-bar {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .stadium-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(7, 11, 18, 0.72);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      color: #f1f5f9;
+      font-size: 0.78rem;
+      font-weight: 600;
+      padding: 5px 12px;
+      border-radius: 999px;
+    }
+    .hero-matchup {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 14px;
+      margin-top: 22px;
+      text-align: center;
+    }
+    .hero-team {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .hero-crest {
+      width: 62px;
+      height: 62px;
+      object-fit: contain;
+      filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.65));
+    }
+    .hero-crest-fallback {
+      width: 62px;
+      height: 62px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.1);
+      border: 1px solid rgba(255,255,255,0.2);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.3rem;
+      font-weight: 800;
+    }
+    .hero-team-name {
+      font-size: 1.08rem;
+      font-weight: 800;
+      text-shadow: 0 2px 10px rgba(0,0,0,0.8);
+    }
+    .hero-center-vs {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .vs-circle {
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      padding: 5px 12px;
+      border-radius: 999px;
+      font-size: 0.78rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+    .hero-kickoff {
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      font-weight: 600;
+    }
+    .modal-content-pad {
+      padding: 16px 20px 22px;
+    }
+
+    /* CLICKABLE ODDS STRIP */
+    .odds-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .odd-btn {
+      background: #090e18;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 8px 10px;
+      color: var(--text);
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.14s;
+    }
+    .odd-btn:hover {
+      border-color: var(--green);
+      background: rgba(16, 185, 129, 0.1);
+    }
+    .odd-btn span {
+      display: block;
+      font-size: 0.72rem;
+      color: var(--muted);
+    }
+    .odd-btn strong {
+      font-size: 0.98rem;
+      color: #fff;
+    }
+
+    .loader {
+      text-align: center;
+      padding: 36px 16px;
+      color: var(--muted);
+      font-weight: 600;
+    }
+    .checkbox-row {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      padding-top: 24px;
+      font-size: 0.88rem;
+      cursor: pointer;
+    }
+    .slip-item {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      background: #0a101b;
+      border: 1px solid var(--border);
+      padding: 12px 14px;
+      border-radius: 11px;
+      margin-bottom: 8px;
+    }
+
+    @media (max-width: 560px) {
+      .hero-crest { width: 48px; height: 48px; }
+      .hero-team-name { font-size: 0.94rem; }
+      .stadium-hero { min-height: 205px; padding: 14px; }
+      .modal-content-pad { padding: 14px; }
+    }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="header-inner">
+      <div class="brand">
+        <div class="brand-icon">⚽</div>
+        <span>Sporttip Analyst</span>
+        <span class="brand-badge">Swisslos DE</span>
+      </div>
+      <div class="status-pill"><span class="pulse-dot"></span> 24/7 Live</div>
+    </div>
+  </header>
+
+  <nav class="nav-tabs">
+    <button class="tab-btn active" onclick="switchTab('spiele', this)">⚽ Spiele & Match-Center</button>
+    <button class="tab-btn" onclick="switchTab('kombi', this)">🎟️ Kombi-Generator</button>
+    <button class="tab-btn" onclick="switchTab('value', this)">🔥 Sharp-Money Value</button>
+    <button class="tab-btn" onclick="switchTab('merkzettel', this)">🧾 Merkzettel (<span id="slipCount">0</span>)</button>
+  </nav>
+
+  <main>
+    <!-- TAB 1: SPIELE & ANALYSE -->
+    <section id="tab-spiele" class="panel active">
+      <div class="filter-bar">
+        <div>
+          <label>Zeitraum</label>
+          <select id="daySelect" onchange="loadMatches()">
+            <option value="0">Heute (bevorstehend)</option>
+            <option value="1">Morgen</option>
+            <option value="3">Nächste 3 Tage</option>
+          </select>
+        </div>
+        <div>
+          <label>Wettbewerb / Liga</label>
+          <select id="leagueSelect" onchange="loadMatches()">
+            <option value="">Alle Männer-Profi-Ligen</option>
+          </select>
+        </div>
+        <div>
+          <label>Team-Suche</label>
+          <input type="text" id="teamSearch" placeholder="z. B. FC Basel, Arsenal..." onkeyup="debounceMatches()" />
+        </div>
+        <div style="display:flex; align-items:flex-end;">
+          <button class="btn" style="width:100%;" onclick="loadMatches()">🔄 Aktualisieren</button>
+        </div>
+      </div>
+
+      <div id="matchesContainer" class="matches-grid">
+        <div class="loader">Lade bevorstehende Männer-Spiele...</div>
+      </div>
+    </section>
+
+    <!-- TAB 2: KOMBI-GENERATOR -->
+    <section id="tab-kombi" class="panel">
+      <div class="filter-bar">
+        <div>
+          <label>Anzahl Spiele (2–15)</label>
+          <input type="number" id="kombiCount" min="2" max="15" value="4" />
+        </div>
+        <div>
+          <label>Wettbewerb (optional)</label>
+          <input type="text" id="kombiLeague" placeholder="z. B. Champions League, Bundesliga" />
+        </div>
+        <div>
+          <label>Anstosszeit (optional)</label>
+          <input type="text" id="kombiTime" placeholder="z. B. 21 uhr, 15:30, ab 18 uhr" />
+        </div>
+        <label class="checkbox-row">
+          <input type="checkbox" id="kombiGoalsOnly" />
+          Nur Tor-Märkte (Over/Under, BTTS)
+        </label>
+      </div>
+      <button class="btn" onclick="generateKombi()">🎟️ Sporttip-Kombi jetzt bauen</button>
+      <div id="kombiResult"></div>
+    </section>
+
+    <!-- TAB 3: SHARP-MONEY VALUE -->
+    <section id="tab-value" class="panel">
+      <div class="result-box" style="margin-top:0;">
+        <h2 style="font-size:1.12rem; margin-bottom:6px;">🔥 Pinnacle vs. Markt Value-Scanner</h2>
+        <p style="color:var(--muted); font-size:0.88rem; margin-bottom:14px;">
+          Vergleicht scharfe Profi-Quoten (Pinnacle) mit dem Gesamtmarkt und zeigt bevorstehende Spiele, bei denen Profi-Geld die Quote gedrückt hat.
+        </p>
+        <button class="btn" onclick="runValueScanner()">🔍 Jetzt nach Value-Quoten scannen</button>
+        <div id="valueResult"></div>
+      </div>
+    </section>
+
+    <!-- TAB 4: MERKZETTEL -->
+    <section id="tab-merkzettel" class="panel">
+      <div class="result-box" style="margin-top:0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+          <h2 style="font-size:1.12rem;">🧾 Mein Sporttip-Merkzettel</h2>
+          <button class="btn btn-secondary btn-sm" onclick="clearSlip()">🗑️ Alle löschen</button>
+        </div>
+        <div id="slipItems"></div>
+        <div style="display:grid; grid-template-columns: 1fr 1fr; gap:12px; margin-top:14px; padding-top:14px; border-top:1px solid var(--border);">
+          <div>
+            <label>Einsatz (CHF)</label>
+            <input type="number" id="stakeInput" value="20" min="1" oninput="renderSlip()" />
+          </div>
+          <div style="display:flex; flex-direction:column; justify-content:center;">
+            <span style="font-size:0.8rem; color:var(--muted);">Geschätzter Gewinn (CHF)</span>
+            <strong id="payoutDisplay" style="font-size:1.25rem; color:var(--green);">0.00 CHF</strong>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- STADIUM HERO ANALYSE MODAL -->
+  <div id="analyseModal" class="modal-overlay" onclick="if(event.target===this) closeModal()">
+    <div class="modal-card" id="modalCard"></div>
+  </div>
+
+  <script>
+    let searchTimer = null;
+    let betSlip = JSON.parse(localStorage.getItem("sporttip_slip") || "[]");
+
+    // Fallback SVG-Nachtstadion falls ein Verein kein Wikipedia/ESPN-Stadionbild hat
+    const DEFAULT_STADIUM_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420">
+        <defs>
+          <radialGradient id="fl1" cx="20%" cy="15%" r="55%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+            <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="fl2" cx="80%" cy="15%" r="55%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+            <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="pitch" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#064e3b" stop-opacity="0.45"/>
+            <stop offset="100%" stop-color="#022c22" stop-opacity="0.9"/>
+          </linearGradient>
+        </defs>
+        <rect width="1200" height="420" fill="#090e18"/>
+        <ellipse cx="600" cy="270" rx="560" ry="165" fill="none" stroke="#334155" stroke-width="26"/>
+        <ellipse cx="600" cy="285" rx="480" ry="130" fill="url(#pitch)" stroke="#10b981" stroke-opacity="0.35" stroke-width="2"/>
+        <line x1="600" y1="155" x2="600" y2="415" stroke="#10b981" stroke-opacity="0.25" stroke-width="2"/>
+        <circle cx="600" cy="285" r="55" fill="none" stroke="#10b981" stroke-opacity="0.25" stroke-width="2"/>
+        <rect width="1200" height="420" fill="url(#fl1)"/>
+        <rect width="1200" height="420" fill="url(#fl2)"/>
+      </svg>
+    `);
+
+    function switchTab(tabId, btnEl) {
+      document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".tab-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById("tab-" + tabId).classList.add("active");
+      btnEl.classList.add("active");
+      if (tabId === "merkzettel") renderSlip();
+    }
+
+    function debounceMatches() {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(loadMatches, 350);
+    }
+
+    function escapeHtml(str) {
+      return String(str || "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;");
+    }
+
+    function formatRichText(text) {
+      const lines = String(text || "").split("\n").filter(l => l.trim() !== "");
+      return lines.map(line => {
+        let html = escapeHtml(line)
+          .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+          .replace(/\*(.*?)\*/g, "<em>$1</em>")
+          .replace(/🟢 Eher sicher/g, '<span class="badge-safe">🟢 Eher sicher</span>')
+          .replace(/🟡 Mittel/g, '<span class="badge-mid">🟡 Mittel</span>')
+          .replace(/🔴 Eher unsicher/g, '<span class="badge-risk">🔴 Eher unsicher</span>');
+        return `<p>${html}</p>`;
+      }).join("");
+    }
+
+    function renderCrestHtml(logoUrl, teamName, large = false) {
+      const initials = escapeHtml((teamName || "?").replace(/^FC\s+|^BSC\s+|^AS\s+|^AC\s+/i, "").slice(0, 2).toUpperCase());
+      const clsImg = large ? "hero-crest" : "team-crest";
+      const clsFb = large ? "hero-crest-fallback" : "crest-fallback";
+      if (!logoUrl) {
+        return `<div class="${clsFb}">${initials}</div>`;
+      }
+      return `<img class="${clsImg}" src="${escapeHtml(logoUrl)}" alt="" onerror="this.outerHTML='<div class=\\'${clsFb}\\'>${initials}</div>'" />`;
+    }
+
+    async function loadMatches() {
+      const days = document.getElementById("daySelect").value;
+      const leagueSelect = document.getElementById("leagueSelect");
+      const currentLeague = leagueSelect.value;
+      const q = document.getElementById("teamSearch").value.trim();
+      const container = document.getElementById("matchesContainer");
+      container.innerHTML = '<div class="loader">Suche bevorstehende Männer-Profi-Spiele...</div>';
+
+      try {
+        const res = await fetch(`/api/matches?days=${encodeURIComponent(days)}&league=${encodeURIComponent(currentLeague)}&q=${encodeURIComponent(q)}`);
+        const json = await res.json();
+
+        if (json.leagues && json.leagues.length > 0) {
+          const existing = leagueSelect.value;
+          leagueSelect.innerHTML = '<option value="">Alle Männer-Profi-Ligen</option>';
+          json.leagues.forEach(l => {
+            const opt = document.createElement("option");
+            opt.value = l;
+            opt.textContent = l;
+            if (l === existing) opt.selected = true;
+            leagueSelect.appendChild(opt);
+          });
+        }
+
+        if (!json.matches || json.matches.length === 0) {
+          container.innerHTML = '<div class="loader">Keine bevorstehenden Männer-Spiele für diesen Filter gefunden.</div>';
+          return;
+        }
+
+        container.innerHTML = "";
+        json.matches.forEach(m => {
+          const card = document.createElement("div");
+          card.className = "match-card";
+          card.style.setProperty("--club-home", m.home_color || "#e11d48");
+          card.style.setProperty("--club-away", m.away_color || "#3b82f6");
+
+          const stadiumLabel = m.venue_name
+            ? `🏟️ ${escapeHtml(m.venue_name)}${m.venue_city ? " (" + escapeHtml(m.venue_city) + ")" : ""}`
+            : `🏟️ Heimspiel ${escapeHtml(m.home_team)}`;
+
+          card.innerHTML = `
+            <div>
+              <div class="match-meta">
+                <span>🏆 ${escapeHtml(m.league)}</span>
+                <span class="kickoff-badge">🕒 ${escapeHtml(m.kickoff)}</span>
+              </div>
+              <div class="teams-showcase" style="margin-top:12px;">
+                <div class="team-row">
+                  <div class="team-left">
+                    ${renderCrestHtml(m.home_logo, m.home_team, false)}
+                    <span class="team-name">${escapeHtml(m.home_team)}</span>
+                  </div>
+                  ${m.home_record ? `<span class="team-rec">${escapeHtml(m.home_record)}</span>` : ""}
+                </div>
+                <div class="team-row">
+                  <div class="team-left">
+                    ${renderCrestHtml(m.away_logo, m.away_team, false)}
+                    <span class="team-name">${escapeHtml(m.away_team)}</span>
+                  </div>
+                  ${m.away_record ? `<span class="team-rec">${escapeHtml(m.away_record)}</span>` : ""}
+                </div>
+              </div>
+            </div>
+            <div>
+              <div class="stadium-line">${stadiumLabel}</div>
+              <button class="btn btn-sm" style="width:100%; margin-top:10px;">🧠 Match-Center & Sporttip-Analyse</button>
+            </div>
+          `;
+          card.querySelector("button").addEventListener("click", () => {
+            openAnalyse(m);
+          });
+          container.appendChild(card);
+        });
+      } catch (err) {
+        container.innerHTML = '<div class="loader">Fehler beim Laden der Spiele. Bitte kurz neu laden.</div>';
+      }
+    }
+
+    function renderModalHero(info, stadiumObj = null) {
+      const st = stadiumObj || {};
+      const stName = st.name || info.venue_name || `Heimstadion ${info.home_team}`;
+      const stCity = st.city || info.venue_city || "";
+      const stCap = st.capacity ? ` • ${Number(st.capacity).toLocaleString("de-CH")} Plätze` : "";
+      const bgUrl = st.image_url || DEFAULT_STADIUM_SVG;
+
+      return `
+        <div class="stadium-hero" style="--hero-accent: ${escapeHtml(info.home_color || "#e11d48")}55;">
+          <img class="stadium-bg-img" src="${escapeHtml(bgUrl)}" alt="Stadion" onerror="this.src='${DEFAULT_STADIUM_SVG}'" />
+          <div class="stadium-gradient-overlay"></div>
+
+          <div class="hero-top-bar">
+            <div class="stadium-pill">🏟️ ${escapeHtml(stName)}${stCity ? " • " + escapeHtml(stCity) : ""}${escapeHtml(stCap)}</div>
+            <button class="btn btn-secondary btn-sm" onclick="closeModal()">✕ Schliessen</button>
+          </div>
+
+          <div class="hero-matchup">
+            <div class="hero-team">
+              ${renderCrestHtml(info.home_logo, info.home_team, true)}
+              <div class="hero-team-name">${escapeHtml(info.home_team)}</div>
+            </div>
+            <div class="hero-center-vs">
+              <div class="vs-circle">VS</div>
+              <div class="hero-kickoff">${escapeHtml(info.kickoff || "")}</div>
+              <div style="font-size:0.72rem; color:#94a3b8;">${escapeHtml(info.league || "")}</div>
+            </div>
+            <div class="hero-team">
+              ${renderCrestHtml(info.away_logo, info.away_team, true)}
+              <div class="hero-team-name">${escapeHtml(info.away_team)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function parseBetCards(betsText, matchName) {
+      const blocks = String(betsText || "").split(/(?=1️⃣|2️⃣|3️⃣)/).map(b => b.trim()).filter(Boolean);
+      if (blocks.length === 0) {
+        return `<div class="formatted-text">${formatRichText(betsText)}</div>`;
+      }
+      return blocks.map((blk, i) => {
+        const cleanLabel = blk.split("\n")[0].replace(/\*\*/g, "").replace(/^[1-3]️⃣\s*/, "").trim();
+        return `
+          <div class="bet-pick-card">
+            <div class="formatted-text" style="flex:1;">${formatRichText(blk)}</div>
+            <button class="btn btn-secondary btn-sm" onclick="addToSlip('${escapeHtml(matchName).replace(/'/g, "\\'")}', '${escapeHtml(cleanLabel).replace(/'/g, "\\'")}', 1.85)">+ Schein</button>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function openAnalyse(matchPreview) {
+      const modal = document.getElementById("analyseModal");
+      const card = document.getElementById("modalCard");
+
+      card.innerHTML = `
+        ${renderModalHero(matchPreview, null)}
+        <div class="modal-content-pad">
+          <div class="loader">🧠 Lade Stadion-Details, Live-Quoten & Sporttip-Profi-Kritik...</div>
+        </div>
+      `;
+      modal.classList.add("open");
+
+      try {
+        const res = await fetch(`/api/analyse?team=${encodeURIComponent(matchPreview.raw_home)}`);
+        const json = await res.json();
+        if (json.error) {
+          card.innerHTML = `
+            ${renderModalHero(matchPreview, null)}
+            <div class="modal-content-pad"><div class="loader">${escapeHtml(json.error)}</div></div>
+          `;
+          return;
+        }
+
+        const d = json.data;
+        const odds = d.best_odds || {};
+        const tot = d.totals_odds || {};
+        const mEsc = escapeHtml(d.match).replace(/'/g, "\\'");
+
+        let oddsHtml = "";
+        if (odds["1"] > 0) {
+          oddsHtml += `
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Endergebnis: Sieg ${escapeHtml(d.home_team).replace(/'/g, "\\'")}', ${odds['1']})">
+              <span>1 • ${escapeHtml(d.home_team)}</span>
+              <strong>${odds["1"]}</strong>
+            </button>
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Endergebnis: Unentschieden (X)', ${odds['X']})">
+              <span>X • Remis</span>
+              <strong>${odds["X"]}</strong>
+            </button>
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Endergebnis: Sieg ${escapeHtml(d.away_team).replace(/'/g, "\\'")}', ${odds['2']})">
+              <span>2 • ${escapeHtml(d.away_team)}</span>
+              <strong>${odds["2"]}</strong>
+            </button>
+          `;
+        }
+        if (tot.over > 0) {
+          oddsHtml += `
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Over ${tot.line} Tore', ${tot.over})">
+              <span>Over ${tot.line} Tore</span>
+              <strong>${tot.over}</strong>
+            </button>
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Under ${tot.line} Tore', ${tot.under})">
+              <span>Under ${tot.line} Tore</span>
+              <strong>${tot.under}</strong>
+            </button>
+          `;
+        }
+
+        card.innerHTML = `
+          ${renderModalHero(d, d.stadium)}
+          <div class="modal-content-pad">
+            ${oddsHtml ? `<div style="font-size:0.75rem; color:var(--muted); margin-bottom:6px; font-weight:700;">💰 MARKT-QUOTEN (KLICKEN FÜR MERKZETTEL)</div><div class="odds-strip">${oddsHtml}</div>` : ""}
+
+            <div class="result-section">
+              <h3>🔍 Gnadenloser Kritiker-Check & Quoten-Analyse</h3>
+              <div class="formatted-text">${formatRichText(json.analysis)}</div>
+            </div>
+
+            <div class="result-section">
+              <h3>🎯 Beste Sporttip-Märkte</h3>
+              ${parseBetCards(json.bets, d.match)}
+            </div>
+
+            <div class="result-section">
+              <h3>⚽ Sporttip: Spieler erzielt ein Tor</h3>
+              <div class="formatted-text">${formatRichText(json.goal_players)}</div>
+            </div>
+
+            <div class="result-section">
+              <h3>👟 Sporttip: Spieler Torvorlagen</h3>
+              <div class="formatted-text">${formatRichText(json.assist_players)}</div>
+            </div>
+          </div>
+        `;
+      } catch (e) {
+        card.innerHTML = `
+          ${renderModalHero(matchPreview, null)}
+          <div class="modal-content-pad"><div class="loader">Verbindungsfehler bei der Analyse. Bitte erneut versuchen.</div></div>
+        `;
+      }
+    }
+
+    function closeModal() {
+      document.getElementById("analyseModal").classList.remove("open");
+    }
+
+    async function generateKombi() {
+      const count = document.getElementById("kombiCount").value;
+      const league = document.getElementById("kombiLeague").value;
+      const timeStr = document.getElementById("kombiTime").value;
+      const goalsOnly = document.getElementById("kombiGoalsOnly").checked;
+      const box = document.getElementById("kombiResult");
+      box.innerHTML = '<div class="loader">🎟️ Baue deine Sporttip-Kombiwette...</div>';
+
+      try {
+        const res = await fetch(
+          `/api/kombi?count=${encodeURIComponent(count)}&league=${encodeURIComponent(league)}&time_str=${encodeURIComponent(timeStr)}&goals_only=${goalsOnly}`
+        );
+        const json = await res.json();
+        box.innerHTML = `
+          <div class="result-box">
+            <div class="formatted-text">${formatRichText(json.result)}</div>
+          </div>
+        `;
+      } catch (e) {
+        box.innerHTML = '<div class="loader">Fehler beim Erstellen der Kombi.</div>';
+      }
+    }
+
+    async function runValueScanner() {
+      const box = document.getElementById("valueResult");
+      box.innerHTML = '<div class="loader">🔥 Scanne Quotenbewegungen bei Pinnacle & Markt...</div>';
+      try {
+        const res = await fetch("/api/value");
+        const json = await res.json();
+        box.innerHTML = `
+          <div class="result-section">
+            <div class="formatted-text">${formatRichText(json.result)}</div>
+          </div>
+        `;
+      } catch (e) {
+        box.innerHTML = '<div class="loader">Fehler beim Value-Scan.</div>';
+      }
+    }
+
+    function updateSlipBadge() {
+      document.getElementById("slipCount").textContent = betSlip.length;
+    }
+
+    function addToSlip(match, pick, odd) {
+      betSlip.push({ match, pick, odd: Number(odd) || 1.80 });
+      localStorage.setItem("sporttip_slip", JSON.stringify(betSlip));
+      updateSlipBadge();
+      alert("✅ Zum Sporttip-Merkzettel hinzugefügt!");
+    }
+
+    function removeFromSlip(idx) {
+      betSlip.splice(idx, 1);
+      localStorage.setItem("sporttip_slip", JSON.stringify(betSlip));
+      updateSlipBadge();
+      renderSlip();
+    }
+
+    function clearSlip() {
+      betSlip = [];
+      localStorage.setItem("sporttip_slip", JSON.stringify(betSlip));
+      updateSlipBadge();
+      renderSlip();
+    }
+
+    function renderSlip() {
+      const container = document.getElementById("slipItems");
+      const stake = Number(document.getElementById("stakeInput").value) || 0;
+      if (betSlip.length === 0) {
+        container.innerHTML = '<p style="color:var(--muted); font-size:0.9rem;">Noch keine Tipps gespeichert. Öffne ein Spiel und klicke auf eine Quote oder «+ Schein».</p>';
+        document.getElementById("payoutDisplay").textContent = "0.00 CHF";
+        return;
+      }
+
+      let totalOdd = 1.0;
+      container.innerHTML = "";
+      betSlip.forEach((item, idx) => {
+        totalOdd *= item.odd;
+        const row = document.createElement("div");
+        row.className = "slip-item";
+        row.innerHTML = `
+          <div>
+            <strong>${escapeHtml(item.match)}</strong>
+            <div style="font-size:0.85rem; color:var(--muted);">${escapeHtml(item.pick)}</div>
+          </div>
+          <div style="display:flex; align-items:center; gap:8px;">
+            <input type="number" step="0.05" value="${item.odd}" style="width:76px;" onchange="updateOdd(${idx}, this.value)" />
+            <button class="btn btn-secondary btn-sm" onclick="removeFromSlip(${idx})">✕</button>
+          </div>
+        `;
+        container.appendChild(row);
+      });
+
+      const payout = (stake * totalOdd).toFixed(2);
+      document.getElementById("payoutDisplay").textContent = `${payout} CHF (Quote ${totalOdd.toFixed(2)})`;
+    }
+
+    function updateOdd(idx, newVal) {
+      betSlip[idx].odd = Number(newVal) || 1.0;
+      localStorage.setItem("sporttip_slip", JSON.stringify(betSlip));
+      renderSlip();
+    }
+
+    updateSlipBadge();
+    loadMatches();
+  </script>
+</body>
+</html>
 """
-    return note_prefix + run_gemini(prompt), actual_count
-
-
-def scan_sharp_money() -> str:
-    if not ODDS_API_KEY:
-        return "⚠️ `ODDS_API_KEY` fehlt in den Umgebungsvariablen."
-
-    sport_keys = (
-        "upcoming",
-        "soccer_uefa_champs_league",
-        "soccer_epl",
-        "soccer_germany_bundesliga",
-        "soccer_italy_serie_a",
-        "soccer_spain_la_liga",
-        "soccer_switzerland_superleague",
-    )
-    all_odds_games = []
-    with ThreadPoolExecutor(max_workers=7) as executor:
-        futures = [executor.submit(fetch_odds_for_sport, s_key, "h2h") for s_key in sport_keys]
-        for f in as_completed(futures):
-            all_odds_games.extend(f.result())
-
-    value_spots = []
-    seen_ids = set()
-
-    for game in all_odds_games:
-        g_id = game.get("id", "")
-        if g_id and g_id in seen_ids:
-            continue
-        if g_id:
-            seen_ids.add(g_id)
-
-        s_key = str(game.get("sport_key", ""))
-        s_title = str(game.get("sport_title", ""))
-        if not s_key.startswith("soccer_"):
-            continue
-
-        raw_home = game.get("home_team", "")
-        raw_away = game.get("away_team", "")
-        if not is_mens_senior_match(f"{s_key} {s_title}", raw_home, raw_away):
-            continue
-
-        de_home = to_german_team_name(raw_home)
-        de_away = to_german_team_name(raw_away)
-        bookmakers = game.get("bookmakers", [])
-        if len(bookmakers) < 3:
-            continue
-
-        pinnacle_prices = {}
-        soft_best = {}
-
-        for b in bookmakers:
-            b_key = b.get("key", "")
-            for m in b.get("markets", []):
-                if m["key"] == "h2h":
-                    for o in m["outcomes"]:
-                        name = o["name"]
-                        price = float(o["price"])
-                        if b_key == "pinnacle":
-                            pinnacle_prices[name] = price
-                        else:
-                            if name not in soft_best or price > soft_best[name][0]:
-                                soft_best[name] = (price, b.get("title", b_key))
-
-        if len(pinnacle_prices) >= 2:
-            raw_probs = {k: 1.0 / v for k, v in pinnacle_prices.items() if v > 0}
-            overround = sum(raw_probs.values())
-            if overround > 0:
-                true_probs = {k: prob / overround for k, prob in raw_probs.items()}
-                for outcome_name, true_prob in true_probs.items():
-                    if outcome_name in soft_best:
-                        best_price, bookie_name = soft_best[outcome_name]
-                        ev_percent = (true_prob * best_price - 1.0) * 100.0
-                        if ev_percent >= 1.5:
-                            pick_label = "Unentschieden (X)" if outcome_name.lower() == "draw" else f"Sieg {to_german_team_name(outcome_name)}"
-                            value_spots.append({
-                                "match": f"{de_home} vs. {de_away}",
-                                "pick": pick_label,
-                                "sharp_odd": pinnacle_prices[outcome_name],
-                                "soft_odd": best_price,
-                                "bookie": bookie_name,
-                                "true_prob": round(true_prob * 100, 1),
-                                "ev": round(ev_percent, 2),
-                            })
-        else:
-            all_prices_by_outcome = {}
-            for b in bookmakers:
-                for m in b.get("markets", []):
-                    if m["key"] == "h2h":
-                        for o in m["outcomes"]:
-                            all_prices_by_outcome.setdefault(o["name"], []).append((float(o["price"]), b.get("title", "")))
-            for outcome_name, price_list in all_prices_by_outcome.items():
-                if len(price_list) >= 3:
-                    price_list.sort(key=lambda x: x[0])
-                    sharpest_odd = price_list[0][0]
-                    highest_odd, high_bookie = price_list[-1]
-                    diff_pct = ((highest_odd / sharpest_odd) - 1.0) * 100.0
-                    if diff_pct >= 9.0:
-                        pick_label = "Unentschieden (X)" if outcome_name.lower() == "draw" else f"Sieg {to_german_team_name(outcome_name)}"
-                        value_spots.append({
-                            "match": f"{de_home} vs. {de_away}",
-                            "pick": pick_label,
-                            "sharp_odd": sharpest_odd,
-                            "soft_odd": highest_odd,
-                            "bookie": high_bookie,
-                            "true_prob": round((1.0 / sharpest_odd) * 100, 1),
-                            "ev": round(diff_pct / 2, 2),
-                        })
-
-    if not value_spots:
-        return "Aktuell wurden für bevorstehende Spiele keine extremen Sharp-Money-Abweichungen (Pinnacle vs. Soft-Bookies) gefunden. Die Quoten sind gerade sehr effizient eingepreist."
-
-    value_spots.sort(key=lambda x: x["ev"], reverse=True)
-    top_spots = value_spots[:5]
-
-    raw_summary = "\n".join(
-        f"- {s['match']} | Konkreter Tipp: **{s['pick']}** | Sharp-Quote (Pinnacle/Tief): {s['sharp_odd']} (Wahrsch. ~{s['true_prob']}%) vs. Soft-Quote: {s['soft_odd']} ({s['bookie']}) | Value-Edge: +{s['ev']}%"
-        for s in top_spots
-    )
-
-    prompt = f"""
-Du bist ein strenger Sharp-Money- & Quoten-Kritiker für Sporttip (Deutsch). Erkläre dem Nutzer kompakt auf Deutsch, wo bei bevorstehenden Spielen Profi-Geld (Sharp Money) fliesst, weil scharfe Buchmacher wie Pinnacle ihre Quote bereits stark gesenkt haben, während andere Anbieter noch höhere Quoten anbieten.
-Nutze ausschliesslich die deutschen Teamnamen aus der Liste!
-
-Gefundene Value-Spots:
-{raw_summary}
-
-Erstelle eine übersichtliche Discord-Auswertung (maximal 2200 Zeichen):
-Liste die Top-Spots auf mit:
-- **Spiel & auf wen tippen (Sporttip: Endergebnis / 2-Weg):** (z. B. Sieg Team X oder Unentschieden)
-- **Quoten-Vergleich:** Sharp-Quote vs. Markt-Quote + **Value-Vorteil (+X%)**
-- **Kritiker-Check:** 1 kurzer Satz, warum diese Quotenbewegung echtes Profi-Interesse zeigt.
-"""
-    return run_gemini(prompt)
-
-
-# ==============================================================================
-# DISCORD BOT BEFEHLE
-# ==============================================================================
-
-@bot.event
-async def on_ready():
-    print(f"Eingeloggt als {bot.user} – Sporttip-Bot (35 Männer-Ligen + Odds API) ist bereit!")
-
-
-@bot.command(name="hilfe", aliases=["befehle", "commands", "info", "help"])
-async def hilfe(ctx):
-    embed = discord.Embed(
-        title="📋 Alle Befehle – Sporttip Profi-Kritiker-Bot (Deutsch)",
-        description="Durchsucht direkt **35 verifizierte Männer-Ligen + The Odds API** (keine Frauen-/Jugendspiele) und zeigt nur **bevorstehende Spiele**:",
-        color=discord.Color.purple()
-    )
-    embed.add_field(
-        name="⚽ 1. Heutige (noch offene) Spiele anzeigen",
-        value=(
-            "• **`!heute`** → Zeigt alle heute noch bevorstehenden Männer-Profi-Spiele auf Deutsch in Schweizer Zeit.\n"
-            "• **`!heute <Land/Liga>`** → Filtert gezielt (z. B. `!heute schweiz`, `!heute champions league`, `!heute bundesliga`)."
-        ),
-        inline=False
-    )
-    embed.add_field(
-        name="📊 2. Gnadenlose Profi-Kritiker Spiel- & Spieler-Analyse",
-        value=(
-            "• **`!analyse <Teamname>`** → Analysiert das nächste bevorstehende Männer-Spiel und wählt aus allen Sporttip-Märkten (*Endergebnis 2up*, *2-Weg*, *Doppelte Chance*, *Over/Under Tore*, *1-X-2 + Over/Under*, *Spieler erzielt ein Tor*, *Spieler Torvorlagen*) die besten Tipps.\n"
-            "• *Beispiele:* `!analyse FC Barcelona`, `!analyse Bayern München`, `!analyse FC Arsenal`, `!analyse FC Basel`"
-        ),
-        inline=False
-    )
-    embed.add_field(
-        name="🎟️ 3. Kombi-Generator (nach Uhrzeit, Liga & Wettart filterbar)",
-        value=(
-            "• **`!kombi <Anzahl>`** → Baut eine gemischte Kombi aus allen Sporttip-Märkten.\n"
-            "• **`!kombi <Anzahl> <Uhrzeit>`** → Nur Spiele zu dieser Anstosszeit (z. B. `!kombi 4 18:45`, `!kombi 5 21 uhr`).\n"
-            "• **`!kombi <Anzahl> <Wettbewerb>`** → Nur für diesen Wettbewerb (z. B. `!kombi 9 champions league`, `!kombi 5 bundesliga`).\n"
-            "• **`!kombi <Anzahl> tore`** → Reine Tor-Kombi (z. B. `!kombi 5 tore`)."
-        ),
-        inline=False
-    )
-    embed.add_field(
-        name="🔥 4. Sharp-Money & Value-Scanner",
-        value="• **`!value`** → Vergleicht Profi-Buchmacher (Pinnacle) mit dem Markt und zeigt bevorstehende Value-Spots.",
-        inline=False
-    )
-    embed.add_field(
-        name="📖 5. Sporttip-Lexikon & System-Check",
-        value=(
-            "• **`!begriffe`** → Erklärt alle deutschen Sporttip-Märkte.\n"
-            "• **`!status`** (oder `!limit`) → Prüft die Verbindung zu den 35 Männer-Ligen und The Odds API.\n"
-            "• **`!ping`** → Prüft, ob der Bot online ist."
-        ),
-        inline=False
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="begriffe", aliases=["wettarten", "lexikon", "erklaerung"])
-async def begriffe(ctx):
-    embed = discord.Embed(
-        title="📖 Sporttip-Lexikon (Deutsch): Was bedeutet welcher Markt?",
-        description="Erklärung der wichtigsten originalen Sporttip-Wettmärkte:",
-        color=discord.Color.teal()
-    )
-    embed.add_field(
-        name="1️⃣ Endergebnis & Vorzeitige Auszahlung (2up)",
-        value=(
-            "• **Endergebnis (1 / X / 2):** 1 = Heimsieg, X = Unentschieden, 2 = Auswärtssieg.\n"
-            "• **Endergebnis - Vorzeitige Auszahlung (2up):** Führt dein Team irgendwann mit **2 Toren Vorsprung**, gilt die Wette sofort als gewonnen."
-        ),
-        inline=False
-    )
-    embed.add_field(
-        name="🛡️ Doppelte Chance & 2-Weg",
-        value=(
-            "• **Doppelte Chance (1X / X2 / 12):** 1X = Heimsieg oder Remis | X2 = Remis oder Auswärtssieg | 12 = Heim- oder Auswärtssieg.\n"
-            "• **2-Weg (bei Unentschieden Einsatz zurück):** Bei Sieg gibt es Geld, bei Unentschieden Einsatz zurück (Quote 1.00)."
-        ),
-        inline=False
-    )
-    embed.add_field(
-        name="⚽ Over/Under Tore & Erzielen beide Teams ein Tor?",
-        value=(
-            "• **Over/Under Tore (Over 1.5 / 2.5):** Over 1.5 = mindestens 2 Tore | Over 2.5 = mindestens 3 Tore.\n"
-            "• **Erzielen beide Teams ein Tor? (Ja / Nein):** Ja = beide treffen mindestens 1x.\n"
-            "• **Team 1 / Team 2 - Over/Under Tore:** Tore nur dieser einen Mannschaft."
-        ),
-        inline=False
-    )
-    embed.add_field(
-        name="🔗 Sporttip Kombi-Märkte & Halbzeit-Wetten",
-        value=(
-            "• **1-X-2 und Over/Under 2.5 / Doppelte Chance und Over/Under 1.5:** Beide Bedingungen im selben Spiel.\n"
-            "• **Gewinnt Team 1/2 mindestens eine Halbzeit?:** Dein Team gewinnt entweder die 1. oder die 2. Halbzeit."
-        ),
-        inline=False
-    )
-    embed.add_field(
-        name="👟 Spieler-Märkte",
-        value=(
-            "• **Spieler erzielt ein Tor:** Der gewählte Spieler schiesst mindestens 1 Tor.\n"
-            "• **Spieler Torvorlagen:** Der gewählte Spieler gibt mindestens 1 Torvorlage (Assist)."
-        ),
-        inline=False
-    )
-    await ctx.send(embed=embed)
-
-
-@bot.command(name="limit", aliases=["status", "quota"])
-async def status_check(ctx):
-    status_msg = await ctx.send("⏳ Prüfe Verbindung zu den 35 Männer-Ligen und The Odds API...")
-
-    def check_sources():
-        games_today = get_upcoming_matches_for_days([0])
-        odds_status = "Nicht geprüft"
-        if ODDS_API_KEY:
-            try:
-                r = requests.get(
-                    "https://api.the-odds-api.com/v4/sports",
-                    params={"apiKey": ODDS_API_KEY},
-                    timeout=6,
-                )
-                rem = r.headers.get("x-requests-remaining", "?")
-                used = r.headers.get("x-requests-used", "?")
-                odds_status = f"Aktiv (Verbraucht: **{used}**, Übrig: **{rem}**)"
-            except Exception as e:
-                odds_status = f"Fehler: {e}"
-        return (
-            f"✅ **Datenquellen-Status (Nur Männer-Profi-Ligen)**\n"
-            f"• **Bevorstehende Männer-Spiele heute:** **{len(games_today)} Spiele** gefunden\n"
-            f"• **Abgedeckte Ligen:** {len(ESPN_MENS_LEAGUES)} verifizierte Männer-Ligen + Odds API\n"
-            f"• **The Odds API (Quoten):** {odds_status}"
-        )
-
-    msg = await asyncio.to_thread(check_sources)
-    await status_msg.edit(content=msg)
-
-
-@bot.command()
-async def ping(ctx):
-    await ctx.send("Pong! Sporttip-Profi-Kritiker-Bot (Nur Männer-Ligen) läuft. Schreib **`!hilfe`** für alle Befehle.")
-
-
-@bot.command()
-async def heute(ctx, *, filter_query: str = None):
-    status_msg = await ctx.send("⏳ Lade heutige Männer-Spiele...")
-    chunks = await asyncio.to_thread(fetch_today_matches, filter_query)
-    if not chunks:
-        msg = (
-            f"Heute keine noch bevorstehenden Männer-Sporttip-Spiele gefunden für **{filter_query}**."
-            if filter_query else
-            "Heute stehen keine noch nicht begonnenen Männer-Spiele mehr an."
-        )
-        await status_msg.edit(content=msg)
-        return
-
-    total_pages = len(chunks)
-    for idx, chunk in enumerate(chunks, start=1):
-        title = (
-            f"⚽ Bevorstehende Männer-Spiele heute ({filter_query})"
-            if filter_query else
-            "⚽ Bevorstehende Männer-Spiele heute (Sporttip Deutsch)"
-        )
-        if total_pages > 1:
-            title += f" [{idx}/{total_pages}]"
-
-        embed = discord.Embed(
-            title=title,
-            description=chunk,
-            color=discord.Color.blue()
-        )
-        if idx == total_pages:
-            embed.set_footer(text="Befehle: !analyse <Team> | !kombi 9 champions league | !status | !hilfe")
-
-        if idx == 1:
-            await status_msg.edit(content=None, embed=embed)
-        else:
-            await ctx.send(embed=embed)
-
-
-@bot.command()
-async def analyse(ctx, *, team: str = None):
-    if not team:
-        await ctx.send("Bitte gib ein Team an, z. B. `!analyse FC Barcelona`, `!analyse Bayern München` oder `!analyse FC Basel`.")
-        return
-
-    status_msg = await ctx.send(f"🔍 Suche Spiel- & Quoten-Daten für **{team}**...")
-    data, error = await asyncio.to_thread(fetch_match_data, team)
-    if error:
-        await status_msg.edit(content=error)
-        return
-
-    await status_msg.edit(content=f"🧠 Erstelle Sporttip-Profi-Analyse für **{data['match']}**...")
-    analysis_text, bets_text, goal_players_text, assist_players_text = await asyncio.to_thread(generate_ai_analysis, data)
-
-    odds = data["best_odds"]
-    odds_str = (
-        f"1: **{odds['1']}** | X: **{odds['X']}** | 2: **{odds['2']}**"
-        if odds["1"] > 0 else "Noch keine 1X2-Quoten"
-    )
-
-    tot = data["totals_odds"]
-    totals_str = (
-        f"Over {tot['line']}: **{tot['over']}** | Under {tot['line']}: **{tot['under']}**"
-        if tot["over"] > 0 else "Noch keine Tore-Quoten"
-    )
-
-    embed = discord.Embed(
-        title=f"🧠 Profi-Kritik & Analyse: {data['match']}",
-        description=analysis_text[:2300],
-        color=discord.Color.green()
-    )
-    embed.add_field(name="🏆 Wettbewerb", value=data["league"], inline=True)
-    embed.add_field(name="🕒 Anstoss (CH)", value=data["kickoff"], inline=True)
-    embed.add_field(name="💰 Markt-Quoten (Endergebnis 1/X/2)", value=odds_str, inline=False)
-    embed.add_field(name="⚽ Over/Under Tore-Quoten", value=totals_str, inline=False)
-    embed.add_field(
-        name="🎯 Beste Sporttip-Märkte (Was wetten, Erklärung & Wieso?)",
-        value=safe_field_text(bets_text, 950),
-        inline=False
-    )
-    embed.add_field(
-        name="⚽ Sporttip: Spieler erzielt ein Tor (Top 3 + Sicherheit)",
-        value=safe_field_text(goal_players_text, 950),
-        inline=False
-    )
-    embed.add_field(
-        name="👟 Sporttip: Spieler Torvorlagen (Top 3 + Sicherheit)",
-        value=safe_field_text(assist_players_text, 950),
-        inline=False
-    )
-    embed.set_footer(text="Sporttip (Swisslos) Deutsch • Nur Männer-Profi-Spiele • !begriffe für Infos")
-    await status_msg.edit(content=None, embed=embed)
-
-
-@bot.command()
-async def kombi(ctx, *, query: str = None):
-    anzahl, league_filter, goals_only, time_filter = parse_kombi_query(query)
-
-    if anzahl < 2:
-        await ctx.send("Eine Kombi braucht mindestens **2** Spiele, z. B. `!kombi 4 21 uhr` oder `!kombi 9 champions league`.")
-        return
-
-    status_msg = await ctx.send("🎟️ Sammle Spiele, Quoten & baue deine Sporttip-Kombi...")
-    result, actual_count = await asyncio.to_thread(
-        build_kombi_ticket, anzahl, league_filter, goals_only, time_filter
-    )
-    chunks = split_text_chunks(result, 3800)
-    total_pages = len(chunks)
-
-    tags = []
-    if time_filter:
-        tags.append(time_filter["label"])
-    if league_filter:
-        tags.append(league_filter.title())
-    if goals_only:
-        tags.append("Nur Tor-Märkte")
-    scope_label = f" ({' | '.join(tags)})" if tags else ""
-
-    for idx, chunk in enumerate(chunks, start=1):
-        title = f"🎟️ Sporttip {actual_count if actual_count > 0 else anzahl}er-Kombi{scope_label}"
-        if total_pages > 1:
-            title += f" [{idx}/{total_pages}]"
-
-        embed = discord.Embed(
-            title=title,
-            description=chunk,
-            color=discord.Color.gold()
-        )
-        if idx == total_pages:
-            embed.set_footer(text="Nur Männer-Spiele • Gesamtquote ist ein Richtwert • Schreib !begriffe für Infos")
-
-        if idx == 1:
-            await status_msg.edit(content=None, embed=embed)
-        else:
-            await ctx.send(embed=embed)
-
-
-@bot.command()
-async def value(ctx):
-    status_msg = await ctx.send("🔥 Scanne Quoten (Pinnacle vs. Markt) nach Value-Spots...")
-    result = await asyncio.to_thread(scan_sharp_money)
-    embed = discord.Embed(
-        title="🔥 Sharp-Money & Value-Scanner (Pinnacle vs. Markt)",
-        description=result[:3800],
-        color=discord.Color.red()
-    )
-    embed.set_footer(text="Nur bevorstehende Männer-Spiele • Vergleicht Profi-Quoten (Pinnacle) mit dem Markt")
-    await status_msg.edit(content=None, embed=embed)
-
-
-def start_web_server():
-    port = int(os.environ.get("PORT", 10000))
-    app = create_app(sys.modules[__name__])
-    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
-
-
-threading.Thread(target=start_web_server, daemon=True).start()
-bot.run(DISCORD_TOKEN)
