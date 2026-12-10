@@ -1040,9 +1040,14 @@ def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_te
 # DATENQUELLEN: ESPN (ALL-SOCCER + 37 LIGEN) + THESPORTSDB + THE ODDS API
 # ==============================================================================
 
-def _parse_espn_events_list(events: list, default_slug: str = "") -> list[dict]:
-    now_ts = int(time.time()) + 120
+# ==============================================================================
+# DATENQUELLEN: ESPN (SCHNELL & RATE-LIMIT-SICHER) + THE ODDS API
+# ==============================================================================
+
+def _parse_espn_events_list(events: list, default_slug: str = "", league_lookup: dict = None) -> list[dict]:
+    now_ts = int(time.time()) + 60
     parsed = []
+    league_lookup = league_lookup or {}
 
     for ev in events:
         status_state = ev.get("status", {}).get("type", {}).get("state", "")
@@ -1062,10 +1067,20 @@ def _parse_espn_events_list(events: list, default_slug: str = "") -> list[dict]:
 
         league_obj = ev.get("league") or comp.get("league") or {}
         slug = league_obj.get("slug") or default_slug
+
+        # Falls slug bei soccer/all fehlt, aus UID extrahieren (z.B. s:600~l:2310~e:...)
+        if (not slug or slug == "all") and comp.get("uid"):
+            m_uid = re.search(r"~l:(\d+)", str(comp.get("uid")))
+            if m_uid and m_uid.group(1) in league_lookup:
+                slug, raw_lg_name = league_lookup[m_uid.group(1)]
+            else:
+                raw_lg_name = league_obj.get("name") or "International – Fussball"
+        else:
+            raw_lg_name = league_obj.get("name") or "International – Fussball"
+
         if slug in ESPN_MENS_LEAGUES:
             league_title, odds_key = ESPN_MENS_LEAGUES[slug]
         else:
-            raw_lg_name = league_obj.get("name") or "International – Fussball"
             league_title = raw_lg_name
             odds_key = ""
 
@@ -1120,7 +1135,7 @@ def _parse_espn_events_list(events: list, default_slug: str = "") -> list[dict]:
         parsed.append({
             "source": "espn",
             "event_id": str(ev.get("id", "")),
-            "espn_slug": slug,
+            "espn_slug": slug if slug != "all" else "",
             "odds_key": odds_key,
             "league": league_title,
             "raw_home": raw_home,
@@ -1142,6 +1157,238 @@ def _parse_espn_events_list(events: list, default_slug: str = "") -> list[dict]:
         })
 
     return parsed
+
+
+def _fetch_espn_scoreboard(slug: str, date_yyyymmdd: str = "") -> list[dict]:
+    """Ruft ein ESPN-Scoreboard mit Browser-Header ab (verhindert Cloud-IP-Blocks)."""
+    params = {}
+    if date_yyyymmdd:
+        params["dates"] = date_yyyymmdd
+    headers = {
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+        "Accept": "application/json, text/plain, */*",
+        "Referer": "https://www.espn.com/",
+    }
+    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", headers=headers, params=params, ttl=300)
+    if not isinstance(data, dict):
+        return []
+
+    league_lookup = {}
+    for lg in data.get("leagues", []):
+        lg_id = str(lg.get("id", ""))
+        lg_slug = str(lg.get("slug", ""))
+        lg_name = str(lg.get("name", ""))
+        if lg_id:
+            league_lookup[lg_id] = (lg_slug, lg_name)
+
+    events = data.get("events", [])
+    return _parse_espn_events_list(events, default_slug=slug, league_lookup=league_lookup)
+
+
+def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
+    global ODDS_API_QUOTA_EXHAUSTED
+    if not ODDS_API_KEY or ODDS_API_QUOTA_EXHAUSTED:
+        return []
+    now_utc_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    params = {
+        "apiKey": ODDS_API_KEY,
+        "regions": "eu",
+        "markets": markets,
+        "oddsFormat": "decimal",
+        "commenceTimeFrom": now_utc_iso,
+    }
+    url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds"
+    cache_key = (url, tuple(sorted(params.items())))
+    now = time.time()
+    if cache_key in API_CACHE and now - API_CACHE[cache_key][0] < 1800:
+        res = API_CACHE[cache_key][1]
+    else:
+        try:
+            r = HTTP_SESSION.get(url, params=params, timeout=8)
+            if r.status_code in (401, 402):
+                ODDS_API_QUOTA_EXHAUSTED = True
+                return []
+            if r.status_code != 200:
+                return []
+            res = r.json()
+            if isinstance(res, list):
+                API_CACHE[cache_key] = (now, res)
+        except Exception:
+            return []
+
+    if not isinstance(res, list):
+        return []
+    now_ts = int(time.time()) + 60
+    return [g for g in res if parse_iso_timestamp(g.get("commence_time", "")) > now_ts]
+
+
+def _fetch_mens_games_from_odds_api() -> list[dict]:
+    """Ergänzt bevorstehende Spiele über einen einzigen Odds-API-Call (falls Kontingent frei)."""
+    if not ODDS_API_KEY or ODDS_API_QUOTA_EXHAUSTED:
+        return []
+
+    raw_games = fetch_odds_for_sport("upcoming", "h2h")
+    results = []
+    seen_ids = set()
+    for og in raw_games:
+        g_id = og.get("id", "")
+        if g_id and g_id in seen_ids:
+            continue
+        if g_id:
+            seen_ids.add(g_id)
+
+        s_key = str(og.get("sport_key", ""))
+        s_title = str(og.get("sport_title", "Fussball"))
+        if not s_key.startswith("soccer_"):
+            continue
+        raw_home = og.get("home_team", "")
+        raw_away = og.get("away_team", "")
+        if not is_mens_senior_match(f"{s_key} {s_title}", raw_home, raw_away):
+            continue
+
+        ts = parse_iso_timestamp(og.get("commence_time", ""))
+        if ts <= int(time.time()) + 60:
+            continue
+
+        de_league = ODDS_SPORT_TITLE_DE.get(s_key, s_title)
+        de_home = to_german_team_name(raw_home)
+        de_away = to_german_team_name(raw_away)
+        v_name, v_city = ("", "")
+        if de_home in TEAM_STADIUMS:
+            v_name, v_city, _ = TEAM_STADIUMS[de_home]
+
+        h_logo, h_col = _resolve_team_logo_and_color(raw_home, de_home, "", "#e11d48", allow_remote=False)
+        a_logo, a_col = _resolve_team_logo_and_color(raw_away, de_away, "", "#3b82f6", allow_remote=False)
+
+        results.append({
+            "source": "odds_api",
+            "event_id": "",
+            "espn_slug": "",
+            "odds_key": s_key,
+            "league": de_league,
+            "raw_home": raw_home,
+            "raw_away": raw_away,
+            "home_team": de_home,
+            "away_team": de_away,
+            "home_logo": h_logo,
+            "away_logo": a_logo,
+            "home_color": h_col,
+            "away_color": a_col,
+            "venue_name": v_name,
+            "venue_city": v_city,
+            "timestamp": ts,
+            "home_record": "",
+            "away_record": "",
+            "home_form": "",
+            "away_form": "",
+            "leaders": [],
+        })
+    return results
+
+
+def _enrich_missing_logos_fast(games: list[dict]) -> None:
+    """Ergänzt fehlende Vereinswappen über ESPN-Teamkataloge + Wikimedia Commons."""
+    _preload_espn_team_rosters()
+
+    for g in games:
+        if not g.get("home_logo"):
+            logo, col = _resolve_team_logo_and_color(g["raw_home"], g["home_team"], "", g.get("home_color", "#e11d48"), allow_remote=False)
+            if logo:
+                g["home_logo"] = logo
+                g["home_color"] = col
+        if not g.get("away_logo"):
+            logo, col = _resolve_team_logo_and_color(g["raw_away"], g["away_team"], "", g.get("away_color", "#3b82f6"), allow_remote=False)
+            if logo:
+                g["away_logo"] = logo
+                g["away_color"] = col
+
+    missing = [g for g in games if not g.get("home_logo") or not g.get("away_logo")]
+    if not missing:
+        return
+
+    def fill_one(g):
+        if not g.get("home_logo"):
+            logo, col = _resolve_team_logo_and_color(g["raw_home"], g["home_team"], "", g.get("home_color", "#e11d48"), allow_remote=True)
+            g["home_logo"] = logo
+            g["home_color"] = col
+        if not g.get("away_logo"):
+            logo, col = _resolve_team_logo_and_color(g["raw_away"], g["away_team"], "", g.get("away_color", "#3b82f6"), allow_remote=True)
+            g["away_logo"] = logo
+            g["away_color"] = col
+
+    with ThreadPoolExecutor(max_workers=6) as ex:
+        list(ex.map(fill_one, missing[:40]))
+
+
+def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
+    """Ruft ESPN (all + Top-Slugs) mit wenigen gezielten Requests ab, damit keine Cloud-IP-Drosselung greift."""
+    now_swiss = datetime.now(SWISS_TZ)
+    target_dates = {(now_swiss + timedelta(days=o)).date() for o in days_offsets}
+    query_offsets = sorted(set(days_offsets) | {max(days_offsets) + 1})
+
+    combined = []
+    seen = set()
+
+    def add_game(g):
+        g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
+        if g_date not in target_dates:
+            return
+        key = f"{_team_dedup_token(g['raw_home'])}_{_team_dedup_token(g['raw_away'])}_{g['timestamp'] // 7200}"
+        if key not in seen:
+            seen.add(key)
+            combined.append(g)
+
+    priority_slugs = (
+        "all",
+        "uefa.champions",
+        "uefa.europa",
+        "uefa.europa.conf",
+        "sui.1",
+        "ger.1",
+        "eng.1",
+        "esp.1",
+        "ita.1",
+        "fra.1",
+        "sau.1",
+    )
+
+    tasks = []
+    with ThreadPoolExecutor(max_workers=6) as executor:
+        tasks.append(executor.submit(_fetch_espn_scoreboard, "all", ""))
+        for offset in query_offsets:
+            d_espn = (now_swiss + timedelta(days=offset)).strftime("%Y%m%d")
+            for slug in priority_slugs:
+                tasks.append(executor.submit(_fetch_espn_scoreboard, slug, d_espn))
+
+        for future in as_completed(tasks):
+            try:
+                for g in future.result():
+                    add_game(g)
+            except Exception:
+                continue
+
+    # Falls wenige Treffer: übrige Ligen mit kleiner Worker-Anzahl nachladen
+    if len(combined) < 5:
+        extra_slugs = [s for s in ESPN_MENS_LEAGUES if s not in priority_slugs]
+        with ThreadPoolExecutor(max_workers=5) as executor:
+            extra_tasks = []
+            for offset in query_offsets:
+                d_espn = (now_swiss + timedelta(days=offset)).strftime("%Y%m%d")
+                for slug in extra_slugs:
+                    extra_tasks.append(executor.submit(_fetch_espn_scoreboard, slug, d_espn))
+            for future in as_completed(extra_tasks):
+                try:
+                    for g in future.result():
+                        add_game(g)
+                except Exception:
+                    continue
+
+    for g in _fetch_mens_games_from_odds_api():
+        add_game(g)
+
+    combined.sort(key=lambda x: x["timestamp"])
+    _enrich_missing_logos_fast(combined)
+    return combined
 
 
 def _fetch_single_espn_league(slug: str, date_yyyymmdd: str = "") -> list[dict]:
