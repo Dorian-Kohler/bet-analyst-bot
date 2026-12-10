@@ -4,7 +4,7 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 
 def create_app(engine) -> FastAPI:
-    app = FastAPI(title="Sporttip Match-Center & Profi-Kritiker")
+    app = FastAPI(title="Sporttip Match-Center v3")
 
     @app.get("/", response_class=HTMLResponse)
     async def index():
@@ -32,7 +32,7 @@ def create_app(engine) -> FastAPI:
 
         filtered = []
         for g in games:
-            if league and g["league"] != league:
+            if league and league.lower() not in g["league"].lower():
                 continue
             if search_term:
                 blob = f"{g['league']} {g['raw_home']} {g['home_team']} {g['raw_away']} {g['away_team']}".lower()
@@ -108,18 +108,19 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <meta name="theme-color" content="#070b12" />
+  <meta name="theme-color" content="#060911" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>Sporttip Match-Center & Profi-Kritiker</title>
+  <title>Sporttip Match-Center v3 • Profi-Kritiker</title>
   <style>
     :root {
-      --bg: #070b12;
-      --surface: #0f1623;
-      --surface-2: #151f30;
+      --bg: #060911;
+      --surface: rgba(14, 21, 35, 0.86);
+      --surface-solid: #0e1523;
+      --surface-2: rgba(23, 34, 54, 0.9);
       --border: rgba(148, 163, 184, 0.14);
       --border-strong: rgba(148, 163, 184, 0.28);
       --accent: #e11d48;
-      --accent-glow: rgba(225, 29, 72, 0.32);
+      --accent-glow: rgba(225, 29, 72, 0.35);
       --green: #10b981;
       --gold: #f59e0b;
       --text: #f8fafc;
@@ -128,25 +129,29 @@ HTML_PAGE = r"""<!DOCTYPE html>
     *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-      background: radial-gradient(circle at top center, #111b2e 0%, var(--bg) 52%);
+      background:
+        radial-gradient(ellipse at 50% -10%, rgba(225, 29, 72, 0.14), transparent 55%),
+        radial-gradient(ellipse at 85% 15%, rgba(59, 130, 246, 0.12), transparent 50%),
+        var(--bg);
       color: var(--text);
-      line-height: 1.5;
+      line-height: 1.52;
       min-height: 100vh;
       padding-bottom: 90px;
     }
 
+    /* TOP NAVBAR */
     header {
-      background: rgba(7, 11, 18, 0.85);
-      backdrop-filter: blur(14px);
-      -webkit-backdrop-filter: blur(14px);
+      background: rgba(6, 9, 17, 0.82);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
       border-bottom: 1px solid var(--border);
-      padding: 14px 20px;
+      padding: 13px 20px;
       position: sticky;
       top: 0;
       z-index: 40;
     }
     .header-inner {
-      max-width: 1120px;
+      max-width: 1140px;
       margin: 0 auto;
       display: flex;
       justify-content: space-between;
@@ -170,17 +175,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       align-items: center;
       justify-content: center;
       font-size: 1.1rem;
-      box-shadow: 0 4px 14px var(--accent-glow);
+      box-shadow: 0 4px 16px var(--accent-glow);
     }
     .brand-badge {
-      background: rgba(225, 29, 72, 0.16);
+      background: rgba(225, 29, 72, 0.18);
       color: #fda4af;
-      border: 1px solid rgba(225, 29, 72, 0.35);
+      border: 1px solid rgba(225, 29, 72, 0.38);
       font-size: 0.7rem;
       padding: 2px 8px;
       border-radius: 6px;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
     }
     .status-pill {
       display: inline-flex;
@@ -203,8 +208,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       box-shadow: 0 0 8px #10b981;
     }
 
+    /* MAIN NAVIGATION */
     .nav-tabs {
-      max-width: 1120px;
+      max-width: 1140px;
       margin: 16px auto 0;
       padding: 0 16px;
       display: flex;
@@ -230,44 +236,71 @@ HTML_PAGE = r"""<!DOCTYPE html>
       background: linear-gradient(135deg, #e11d48, #be123c);
       color: #fff;
       border-color: transparent;
-      box-shadow: 0 6px 18px var(--accent-glow);
+      box-shadow: 0 6px 20px var(--accent-glow);
     }
 
     main {
-      max-width: 1120px;
-      margin: 18px auto;
+      max-width: 1140px;
+      margin: 16px auto;
       padding: 0 16px;
     }
-    .panel { display: none; animation: fadeIn 0.2s ease; }
+    .panel { display: none; animation: fadeIn 0.22s ease; }
     .panel.active { display: block; }
-    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+
+    /* QUICK LEAGUE PILLS */
+    .quick-pills {
+      display: flex;
+      gap: 7px;
+      overflow-x: auto;
+      padding-bottom: 12px;
+      scrollbar-width: none;
+    }
+    .quick-pills::-webkit-scrollbar { display: none; }
+    .q-pill {
+      background: rgba(15, 23, 42, 0.75);
+      border: 1px solid var(--border);
+      color: #cbd5e1;
+      padding: 6px 13px;
+      border-radius: 999px;
+      font-size: 0.79rem;
+      font-weight: 600;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .q-pill:hover, .q-pill.active {
+      background: rgba(225, 29, 72, 0.18);
+      border-color: rgba(225, 29, 72, 0.5);
+      color: #fff;
+    }
 
     .filter-bar {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
       gap: 12px;
       background: var(--surface);
-      padding: 16px;
+      backdrop-filter: blur(12px);
+      padding: 15px;
       border-radius: 16px;
       border: 1px solid var(--border);
-      margin-bottom: 20px;
-      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
+      margin-bottom: 18px;
     }
     label {
       display: block;
-      font-size: 0.74rem;
+      font-size: 0.72rem;
       color: var(--muted);
       margin-bottom: 5px;
       font-weight: 700;
       text-transform: uppercase;
-      letter-spacing: 0.04em;
+      letter-spacing: 0.05em;
     }
     select, input[type="text"], input[type="number"] {
       width: 100%;
-      background: #080d16;
+      background: #070b14;
       color: var(--text);
       border: 1px solid var(--border);
-      padding: 11px 13px;
+      padding: 10px 13px;
       border-radius: 10px;
       font-size: 0.92rem;
       outline: none;
@@ -281,7 +314,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       padding: 11px 18px;
       border-radius: 10px;
       font-weight: 700;
-      font-size: 0.9rem;
+      font-size: 0.89rem;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
@@ -300,23 +333,25 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .btn-secondary:hover { background: #1e293b; box-shadow: none; }
     .btn-sm { padding: 8px 13px; font-size: 0.82rem; border-radius: 9px; }
 
+    /* MATCH CARDS GRID */
     .matches-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+      grid-template-columns: repeat(auto-fill, minmax(335px, 1fr));
       gap: 14px;
     }
     .match-card {
       position: relative;
       overflow: hidden;
-      background: linear-gradient(180deg, var(--surface) 0%, #0b111d 100%);
+      background: linear-gradient(165deg, rgba(16, 24, 40, 0.94) 0%, rgba(9, 14, 24, 0.98) 100%);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 18px;
       padding: 16px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
       gap: 14px;
-      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
+      cursor: pointer;
+      transition: transform 0.18s ease, border-color 0.18s ease, box-shadow 0.18s ease;
     }
     .match-card::before {
       content: "";
@@ -324,34 +359,33 @@ HTML_PAGE = r"""<!DOCTYPE html>
       top: 0; left: 0; right: 0;
       height: 3px;
       background: linear-gradient(90deg, var(--club-home, #e11d48), var(--club-away, #3b82f6));
-      opacity: 0.9;
     }
     .match-card:hover {
-      transform: translateY(-2px);
-      border-color: var(--border-strong);
-      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+      transform: translateY(-3px);
+      border-color: rgba(255, 255, 255, 0.25);
+      box-shadow: 0 14px 32px rgba(0, 0, 0, 0.45);
     }
     .match-meta {
       display: flex;
       justify-content: space-between;
       align-items: center;
-      font-size: 0.76rem;
+      font-size: 0.75rem;
       color: var(--muted);
       gap: 8px;
     }
     .kickoff-badge {
-      background: rgba(255, 255, 255, 0.06);
-      color: #e2e8f0;
-      padding: 3px 8px;
-      border-radius: 6px;
+      background: rgba(255, 255, 255, 0.07);
+      color: #f1f5f9;
+      padding: 3px 9px;
+      border-radius: 7px;
       font-weight: 700;
       white-space: nowrap;
     }
     .teams-showcase {
       display: flex;
       flex-direction: column;
-      gap: 9px;
-      margin: 2px 0;
+      gap: 10px;
+      margin: 4px 0;
     }
     .team-row {
       display: flex;
@@ -362,117 +396,364 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .team-left {
       display: flex;
       align-items: center;
-      gap: 10px;
+      gap: 11px;
       min-width: 0;
     }
     .team-crest {
-      width: 28px;
-      height: 28px;
+      width: 32px;
+      height: 32px;
       object-fit: contain;
       flex-shrink: 0;
-      filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4));
+      filter: drop-shadow(0 3px 6px rgba(0,0,0,0.45));
     }
     .crest-fallback {
-      width: 28px;
-      height: 28px;
+      width: 32px;
+      height: 32px;
       border-radius: 50%;
-      background: rgba(255,255,255,0.08);
+      background: linear-gradient(135deg, rgba(255,255,255,0.12), rgba(255,255,255,0.04));
+      border: 1px solid rgba(255,255,255,0.15);
       display: flex;
       align-items: center;
       justify-content: center;
-      font-size: 0.75rem;
+      font-size: 0.76rem;
       font-weight: 800;
-      color: var(--muted);
+      color: #e2e8f0;
       flex-shrink: 0;
     }
     .team-name {
-      font-size: 1rem;
+      font-size: 1.02rem;
       font-weight: 700;
       white-space: nowrap;
       overflow: hidden;
       text-overflow: ellipsis;
     }
     .team-rec {
-      font-size: 0.75rem;
+      font-size: 0.74rem;
       color: var(--muted);
-      background: rgba(255,255,255,0.04);
-      padding: 2px 7px;
-      border-radius: 5px;
+      background: rgba(255,255,255,0.05);
+      padding: 2px 8px;
+      border-radius: 6px;
       flex-shrink: 0;
     }
     .stadium-line {
-      font-size: 0.78rem;
+      font-size: 0.77rem;
       color: #cbd5e1;
       display: flex;
       align-items: center;
       gap: 6px;
-      padding-top: 8px;
-      border-top: 1px solid rgba(148, 163, 184, 0.08);
+      padding-top: 9px;
+      border-top: 1px solid rgba(148, 163, 184, 0.09);
     }
 
+    /* FULL-SCREEN STADIUM BACKDROP OVERLAY */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: #04070d;
+      z-index: 100;
+      overflow-y: auto;
+    }
+    .modal-overlay.open { display: block; }
+
+    /* Vollbild-Stadion-Hintergrund hinter dem gesamten Match-Center */
+    .fullscreen-stadium-backdrop {
+      position: fixed;
+      inset: 0;
+      z-index: 0;
+      pointer-events: none;
+      overflow: hidden;
+    }
+    .fullscreen-stadium-backdrop img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      filter: brightness(0.32) blur(10px) saturate(1.25);
+      transform: scale(1.08);
+      transition: opacity 0.4s ease;
+    }
+    .fullscreen-stadium-tint {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 18% 18%, var(--home-glow, rgba(225,29,72,0.35)), transparent 55%),
+        radial-gradient(circle at 82% 22%, var(--away-glow, rgba(59,130,246,0.3)), transparent 55%),
+        linear-gradient(180deg, rgba(6,9,17,0.45) 0%, rgba(6,9,17,0.92) 70%, #060911 100%);
+    }
+
+    .match-center-shell {
+      position: relative;
+      z-index: 2;
+      max-width: 900px;
+      margin: 18px auto 50px;
+      padding: 0 14px;
+    }
+
+    /* STADIUM PANORAMA STAGE */
+    .stadium-stage {
+      position: relative;
+      border-radius: 22px;
+      overflow: hidden;
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.7);
+      background: #0b111e;
+    }
+    .stadium-panorama {
+      position: relative;
+      height: 240px;
+      width: 100%;
+      overflow: hidden;
+    }
+    .stadium-panorama img {
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      filter: brightness(0.84) contrast(1.06);
+    }
+    .stadium-panorama-fade {
+      position: absolute;
+      inset: 0;
+      background: linear-gradient(180deg, rgba(6,9,17,0.35) 0%, rgba(6,9,17,0.15) 45%, rgba(11,17,30,0.98) 100%);
+    }
+    .stage-top-controls {
+      position: absolute;
+      top: 14px;
+      left: 16px;
+      right: 16px;
+      z-index: 3;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .stadium-badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      background: rgba(6, 9, 17, 0.76);
+      backdrop-filter: blur(12px);
+      -webkit-backdrop-filter: blur(12px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #f8fafc;
+      font-size: 0.8rem;
+      font-weight: 700;
+      padding: 6px 14px;
+      border-radius: 999px;
+    }
+
+    /* BROADCAST MATCHUP HEADER (ÜBERLAPPEND AUF DEM STADION) */
+    .broadcast-header {
+      position: relative;
+      z-index: 3;
+      margin-top: -54px;
+      padding: 0 20px 20px;
+    }
+    .matchup-glass {
+      background: rgba(13, 20, 34, 0.84);
+      backdrop-filter: blur(18px);
+      -webkit-backdrop-filter: blur(18px);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 18px;
+      padding: 18px 16px;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 14px;
+      text-align: center;
+      box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+    }
+    .b-team {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 9px;
+    }
+    .crest-halo {
+      width: 76px;
+      height: 76px;
+      border-radius: 50%;
+      background: radial-gradient(circle, rgba(255,255,255,0.14) 0%, rgba(255,255,255,0.03) 70%);
+      border: 2px solid var(--team-ring, rgba(255,255,255,0.22));
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+    }
+    .crest-halo img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      filter: drop-shadow(0 3px 8px rgba(0,0,0,0.6));
+    }
+    .crest-halo-initials {
+      font-size: 1.35rem;
+      font-weight: 900;
+      color: #f8fafc;
+    }
+    .b-team-name {
+      font-size: 1.12rem;
+      font-weight: 800;
+      letter-spacing: -0.01em;
+    }
+    .b-team-role {
+      font-size: 0.7rem;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--muted);
+      font-weight: 700;
+    }
+    .b-center {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 6px;
+    }
+    .vs-pill {
+      background: linear-gradient(135deg, #e11d48, #9f1239);
+      color: #fff;
+      padding: 5px 14px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 900;
+      letter-spacing: 0.08em;
+      box-shadow: 0 4px 14px var(--accent-glow);
+    }
+    .b-kickoff {
+      font-size: 0.84rem;
+      font-weight: 700;
+      color: #f1f5f9;
+    }
+    .b-league {
+      font-size: 0.73rem;
+      color: var(--muted);
+    }
+
+    /* INNER MATCH-CENTER SUB-TABS */
+    .sub-tabs {
+      display: flex;
+      gap: 8px;
+      margin-top: 14px;
+      overflow-x: auto;
+      scrollbar-width: none;
+    }
+    .sub-tabs::-webkit-scrollbar { display: none; }
+    .sub-tab-btn {
+      flex: 1;
+      background: rgba(15, 23, 42, 0.78);
+      border: 1px solid var(--border-strong);
+      color: var(--muted);
+      padding: 10px 14px;
+      border-radius: 11px;
+      font-size: 0.84rem;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: all 0.15s;
+    }
+    .sub-tab-btn.active {
+      background: #f8fafc;
+      color: #060911;
+      border-color: #f8fafc;
+    }
+    .sub-panel { display: none; margin-top: 14px; }
+    .sub-panel.active { display: block; animation: fadeIn 0.18s ease; }
+
+    /* CLICKABLE ODDS STRIP */
+    .odds-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(115px, 1fr));
+      gap: 8px;
+      margin-top: 14px;
+    }
+    .odd-btn {
+      background: rgba(9, 14, 24, 0.88);
+      border: 1px solid var(--border-strong);
+      border-radius: 11px;
+      padding: 9px 10px;
+      color: var(--text);
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.15s;
+    }
+    .odd-btn:hover {
+      border-color: var(--green);
+      background: rgba(16, 185, 129, 0.14);
+      transform: translateY(-1px);
+    }
+    .odd-btn span { display: block; font-size: 0.72rem; color: var(--muted); }
+    .odd-btn strong { font-size: 1.02rem; color: #fff; }
+
+    /* CONTENT CARDS */
     .result-box {
       background: var(--surface);
+      backdrop-filter: blur(14px);
       border: 1px solid var(--border);
-      border-radius: 16px;
+      border-radius: 18px;
       padding: 20px;
       margin-top: 16px;
     }
-    .result-section {
-      background: #0a101b;
-      border: 1px solid var(--border);
-      border-radius: 13px;
-      padding: 16px;
-      margin-top: 14px;
+    .glass-section {
+      background: rgba(11, 17, 30, 0.86);
+      backdrop-filter: blur(14px);
+      border: 1px solid var(--border-strong);
+      border-radius: 15px;
+      padding: 17px;
+      margin-bottom: 12px;
     }
-    .result-section h3 {
+    .glass-section h3 {
       font-size: 0.96rem;
       color: var(--gold);
       margin-bottom: 10px;
       display: flex;
       align-items: center;
-      gap: 6px;
+      gap: 7px;
     }
     .formatted-text {
       font-size: 0.92rem;
       color: #e2e8f0;
-      line-height: 1.62;
+      line-height: 1.65;
     }
-    .formatted-text p { margin-bottom: 8px; }
+    .formatted-text p { margin-bottom: 9px; }
     .formatted-text p:last-child { margin-bottom: 0; }
+
     .badge-safe {
-      background: rgba(16, 185, 129, 0.16);
+      background: rgba(16, 185, 129, 0.18);
       color: #6ee7b7;
-      border: 1px solid rgba(16, 185, 129, 0.35);
-      padding: 1px 7px;
+      border: 1px solid rgba(16, 185, 129, 0.38);
+      padding: 1px 8px;
       border-radius: 6px;
       font-size: 0.8rem;
       font-weight: 700;
     }
     .badge-mid {
-      background: rgba(245, 158, 11, 0.16);
+      background: rgba(245, 158, 11, 0.18);
       color: #fcd34d;
-      border: 1px solid rgba(245, 158, 11, 0.35);
-      padding: 1px 7px;
+      border: 1px solid rgba(245, 158, 11, 0.38);
+      padding: 1px 8px;
       border-radius: 6px;
       font-size: 0.8rem;
       font-weight: 700;
     }
     .badge-risk {
-      background: rgba(239, 68, 68, 0.16);
+      background: rgba(239, 68, 68, 0.18);
       color: #fca5a5;
-      border: 1px solid rgba(239, 68, 68, 0.35);
-      padding: 1px 7px;
+      border: 1px solid rgba(239, 68, 68, 0.38);
+      padding: 1px 8px;
       border-radius: 6px;
       font-size: 0.8rem;
       font-weight: 700;
     }
 
     .bet-pick-card {
-      background: linear-gradient(135deg, #101929 0%, #0d1422 100%);
+      background: linear-gradient(135deg, rgba(16, 25, 41, 0.95) 0%, rgba(12, 19, 32, 0.95) 100%);
       border: 1px solid var(--border-strong);
-      border-left: 3px solid var(--green);
-      border-radius: 11px;
-      padding: 12px 14px;
+      border-left: 4px solid var(--green);
+      border-radius: 12px;
+      padding: 13px 15px;
       margin-bottom: 10px;
       display: flex;
       justify-content: space-between;
@@ -481,165 +762,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .bet-pick-card:last-child { margin-bottom: 0; }
 
-    /* STADIUM HERO MODAL */
-    .modal-overlay {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(3, 6, 12, 0.86);
-      backdrop-filter: blur(8px);
-      -webkit-backdrop-filter: blur(8px);
-      z-index: 100;
-      overflow-y: auto;
-      padding: 16px 12px 40px;
-    }
-    .modal-overlay.open { display: block; }
-    .modal-card {
-      max-width: 820px;
-      margin: 0 auto;
-      background: var(--surface);
-      border: 1px solid var(--border-strong);
-      border-radius: 20px;
-      overflow: hidden;
-      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
-    }
-    .stadium-hero {
-      position: relative;
-      min-height: 270px;
-      background: #090e18;
-      display: flex;
-      flex-direction: column;
-      justify-content: space-between;
-      padding: 18px 20px 22px;
-      overflow: hidden;
-    }
-    .stadium-bg-img {
-      position: absolute;
-      inset: 0;
-      width: 100%;
-      height: 100%;
-      object-fit: cover;
-      object-position: center;
-      filter: brightness(0.68) contrast(1.06);
-      transform: scale(1.02);
-    }
-    .stadium-gradient-overlay {
-      position: absolute;
-      inset: 0;
-      background:
-        radial-gradient(circle at 20% 20%, var(--hero-accent, rgba(225,29,72,0.35)), transparent 60%),
-        linear-gradient(180deg, rgba(7,11,18,0.28) 0%, rgba(15,22,35,0.95) 100%);
-    }
-    .hero-top-bar {
-      position: relative;
-      z-index: 2;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-    .stadium-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      background: rgba(7, 11, 18, 0.78);
-      backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      color: #f8fafc;
-      font-size: 0.8rem;
-      font-weight: 700;
-      padding: 6px 13px;
-      border-radius: 999px;
-    }
-    .hero-matchup {
-      position: relative;
-      z-index: 2;
-      display: grid;
-      grid-template-columns: 1fr auto 1fr;
-      align-items: center;
-      gap: 14px;
-      margin-top: 26px;
-      text-align: center;
-    }
-    .hero-team {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 8px;
-    }
-    .hero-crest {
-      width: 64px;
-      height: 64px;
-      object-fit: contain;
-      filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.75));
-    }
-    .hero-crest-fallback {
-      width: 64px;
-      height: 64px;
-      border-radius: 50%;
-      background: rgba(15,23,42,0.75);
-      border: 1px solid rgba(255,255,255,0.25);
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      font-size: 1.3rem;
-      font-weight: 800;
-    }
-    .hero-team-name {
-      font-size: 1.1rem;
-      font-weight: 800;
-      text-shadow: 0 2px 12px rgba(0,0,0,0.9);
-    }
-    .hero-center-vs {
-      display: flex;
-      flex-direction: column;
-      align-items: center;
-      gap: 4px;
-    }
-    .vs-circle {
-      background: rgba(7, 11, 18, 0.65);
-      border: 1px solid rgba(255, 255, 255, 0.28);
-      padding: 5px 13px;
-      border-radius: 999px;
-      font-size: 0.8rem;
-      font-weight: 800;
-      letter-spacing: 0.08em;
-    }
-    .hero-kickoff {
-      font-size: 0.8rem;
-      color: #e2e8f0;
-      font-weight: 700;
-      text-shadow: 0 1px 6px rgba(0,0,0,0.9);
-    }
-    .modal-content-pad {
-      padding: 16px 20px 22px;
-    }
-
-    .odds-strip {
-      display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
-      gap: 8px;
-      margin-bottom: 6px;
-    }
-    .odd-btn {
-      background: #090e18;
-      border: 1px solid var(--border-strong);
-      border-radius: 10px;
-      padding: 8px 10px;
-      color: var(--text);
-      cursor: pointer;
-      text-align: center;
-      transition: all 0.14s;
-    }
-    .odd-btn:hover { border-color: var(--green); background: rgba(16, 185, 129, 0.1); }
-    .odd-btn span { display: block; font-size: 0.72rem; color: var(--muted); }
-    .odd-btn strong { font-size: 0.98rem; color: #fff; }
-
     .loader {
       text-align: center;
       padding: 36px 16px;
-      color: var(--muted);
+      color: #cbd5e1;
       font-weight: 600;
     }
     .checkbox-row {
@@ -662,11 +788,12 @@ HTML_PAGE = r"""<!DOCTYPE html>
       margin-bottom: 8px;
     }
 
-    @media (max-width: 560px) {
-      .hero-crest { width: 48px; height: 48px; }
-      .hero-team-name { font-size: 0.95rem; }
-      .stadium-hero { min-height: 225px; padding: 14px; }
-      .modal-content-pad { padding: 14px; }
+    @media (max-width: 600px) {
+      .stadium-panorama { height: 185px; }
+      .broadcast-header { margin-top: -42px; padding: 0 12px 14px; }
+      .crest-halo { width: 58px; height: 58px; padding: 8px; }
+      .b-team-name { font-size: 0.94rem; }
+      .matchup-glass { padding: 14px 10px; gap: 8px; }
     }
   </style>
 </head>
@@ -676,7 +803,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <div class="brand">
         <div class="brand-icon">🏟️</div>
         <span>Sporttip Match-Center</span>
-        <span class="brand-badge">v2 • Swisslos DE</span>
+        <span class="brand-badge">v3 • Broadcast</span>
       </div>
       <div class="status-pill"><span class="pulse-dot"></span> 24/7 Live</div>
     </div>
@@ -692,6 +819,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <main>
     <!-- TAB 1: SPIELE & ANALYSE -->
     <section id="tab-spiele" class="panel active">
+      <div class="quick-pills" id="quickPills">
+        <button class="q-pill active" onclick="setQuickLeague('', this)">🌍 Alle Ligen</button>
+        <button class="q-pill" onclick="setQuickLeague('Champions League', this)">⭐ Champions League</button>
+        <button class="q-pill" onclick="setQuickLeague('Europa League', this)">🟠 Europa League</button>
+        <button class="q-pill" onclick="setQuickLeague('Super League', this)">🇨🇭 Super League</button>
+        <button class="q-pill" onclick="setQuickLeague('Bundesliga', this)">🇩🇪 Bundesliga</button>
+        <button class="q-pill" onclick="setQuickLeague('Premier League', this)">🏴󠁧󠁢󠁥󠁮󠁧󠁿 Premier League</button>
+        <button class="q-pill" onclick="setQuickLeague('La Liga', this)">🇪🇸 La Liga</button>
+        <button class="q-pill" onclick="setQuickLeague('Serie A', this)">🇮🇹 Serie A</button>
+      </div>
+
       <div class="filter-bar">
         <div>
           <label>Zeitraum</label>
@@ -717,7 +855,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
 
       <div id="matchesContainer" class="matches-grid">
-        <div class="loader">Lade bevorstehende Männer-Spiele...</div>
+        <div class="loader">Lade bevorstehende Männer-Spiele & Vereinslogos...</div>
       </div>
     </section>
 
@@ -779,38 +917,44 @@ HTML_PAGE = r"""<!DOCTYPE html>
     </section>
   </main>
 
-  <!-- STADIUM HERO ANALYSE MODAL -->
-  <div id="analyseModal" class="modal-overlay" onclick="if(event.target===this) closeModal()">
-    <div class="modal-card" id="modalCard"></div>
+  <!-- FULLSCREEN STADIUM MATCH-CENTER OVERLAY -->
+  <div id="analyseModal" class="modal-overlay">
+    <div class="fullscreen-stadium-backdrop" id="fullscreenBackdrop">
+      <img id="backdropImg" src="" alt="" />
+      <div class="fullscreen-stadium-tint" id="backdropTint"></div>
+    </div>
+    <div class="match-center-shell" id="modalCard"></div>
   </div>
 
   <script>
     let searchTimer = null;
     let betSlip = JSON.parse(localStorage.getItem("sporttip_slip") || "[]");
 
+    // Hochwertiges Flutlicht-Nachtstadion im Querformat als Fallback
     const DEFAULT_STADIUM_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
-      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420">
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1280 540">
         <defs>
-          <radialGradient id="fl1" cx="20%" cy="15%" r="55%">
-            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
-            <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
+          <radialGradient id="spotL" cx="18%" cy="12%" r="52%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+            <stop offset="100%" stop-color="#060911" stop-opacity="0"/>
           </radialGradient>
-          <radialGradient id="fl2" cx="80%" cy="15%" r="55%">
-            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
-            <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
+          <radialGradient id="spotR" cx="82%" cy="12%" r="52%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.45"/>
+            <stop offset="100%" stop-color="#060911" stop-opacity="0"/>
           </radialGradient>
-          <linearGradient id="pitch" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#065f46" stop-opacity="0.6"/>
-            <stop offset="100%" stop-color="#022c22" stop-opacity="0.95"/>
+          <linearGradient id="turf" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#065f46" stop-opacity="0.72"/>
+            <stop offset="100%" stop-color="#022c22" stop-opacity="0.98"/>
           </linearGradient>
         </defs>
-        <rect width="1200" height="420" fill="#090e18"/>
-        <ellipse cx="600" cy="270" rx="560" ry="165" fill="none" stroke="#475569" stroke-width="28"/>
-        <ellipse cx="600" cy="285" rx="480" ry="130" fill="url(#pitch)" stroke="#10b981" stroke-opacity="0.45" stroke-width="2.5"/>
-        <line x1="600" y1="155" x2="600" y2="415" stroke="#10b981" stroke-opacity="0.35" stroke-width="2"/>
-        <circle cx="600" cy="285" r="55" fill="none" stroke="#10b981" stroke-opacity="0.35" stroke-width="2"/>
-        <rect width="1200" height="420" fill="url(#fl1)"/>
-        <rect width="1200" height="420" fill="url(#fl2)"/>
+        <rect width="1280" height="540" fill="#060911"/>
+        <ellipse cx="640" cy="345" rx="610" ry="205" fill="none" stroke="#334155" stroke-width="36"/>
+        <ellipse cx="640" cy="355" rx="555" ry="175" fill="none" stroke="#475569" stroke-width="14" stroke-dasharray="10 6"/>
+        <ellipse cx="640" cy="370" rx="510" ry="155" fill="url(#turf)" stroke="#10b981" stroke-opacity="0.55" stroke-width="2.5"/>
+        <line x1="640" y1="215" x2="640" y2="525" stroke="#10b981" stroke-opacity="0.4" stroke-width="2.5"/>
+        <circle cx="640" cy="370" r="68" fill="none" stroke="#10b981" stroke-opacity="0.4" stroke-width="2.5"/>
+        <rect width="1280" height="540" fill="url(#spotL)"/>
+        <rect width="1280" height="540" fill="url(#spotR)"/>
       </svg>
     `);
 
@@ -820,6 +964,32 @@ HTML_PAGE = r"""<!DOCTYPE html>
       document.getElementById("tab-" + tabId).classList.add("active");
       btnEl.classList.add("active");
       if (tabId === "merkzettel") renderSlip();
+    }
+
+    function switchSubTab(subId, btnEl) {
+      document.querySelectorAll(".sub-panel").forEach(p => p.classList.remove("active"));
+      document.querySelectorAll(".sub-tab-btn").forEach(b => b.classList.remove("active"));
+      document.getElementById("sub-" + subId).classList.add("active");
+      btnEl.classList.add("active");
+    }
+
+    function setQuickLeague(leaguePart, btnEl) {
+      document.querySelectorAll(".q-pill").forEach(p => p.classList.remove("active"));
+      btnEl.classList.add("active");
+      const sel = document.getElementById("leagueSelect");
+      if (!leaguePart) {
+        sel.value = "";
+      } else {
+        let matchedVal = "";
+        for (const opt of sel.options) {
+          if (opt.value.toLowerCase().includes(leaguePart.toLowerCase())) {
+            matchedVal = opt.value;
+            break;
+          }
+        }
+        sel.value = matchedVal || leaguePart;
+      }
+      loadMatches();
     }
 
     function debounceMatches() {
@@ -848,14 +1018,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }).join("");
     }
 
-    function renderCrestHtml(logoUrl, teamName, large = false) {
-      const initials = escapeHtml((teamName || "?").replace(/^FC\s+|^BSC\s+|^AS\s+|^AC\s+/i, "").slice(0, 2).toUpperCase());
-      const clsImg = large ? "hero-crest" : "team-crest";
-      const clsFb = large ? "hero-crest-fallback" : "crest-fallback";
-      if (!logoUrl) {
-        return `<div class="${clsFb}">${initials}</div>`;
-      }
-      return `<img class="${clsImg}" src="${escapeHtml(logoUrl)}" alt="" onerror="this.outerHTML='<div class=\\'${clsFb}\\'>${initials}</div>'" />`;
+    function getInitials(teamName) {
+      return escapeHtml((teamName || "?").replace(/^FC\s+|^BSC\s+|^AS\s+|^AC\s+|^Al-/i, "").slice(0, 2).toUpperCase());
+    }
+
+    function renderSmallCrest(logoUrl, teamName) {
+      const ini = getInitials(teamName);
+      if (!logoUrl) return `<div class="crest-fallback">${ini}</div>`;
+      return `<img class="team-crest" src="${escapeHtml(logoUrl)}" alt="" onerror="this.outerHTML='<div class=\\'crest-fallback\\'>${ini}</div>'" />`;
+    }
+
+    function renderHaloCrest(logoUrl, teamName, ringColor) {
+      const ini = getInitials(teamName);
+      const inner = logoUrl
+        ? `<img src="${escapeHtml(logoUrl)}" alt="" onerror="this.outerHTML='<span class=\\'crest-halo-initials\\'>${ini}</span>'" />`
+        : `<span class="crest-halo-initials">${ini}</span>`;
+      return `<div class="crest-halo" style="--team-ring:${escapeHtml(ringColor || "#e11d48")};">${inner}</div>`;
     }
 
     async function loadMatches() {
@@ -864,7 +1042,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const currentLeague = leagueSelect.value;
       const q = document.getElementById("teamSearch").value.trim();
       const container = document.getElementById("matchesContainer");
-      container.innerHTML = '<div class="loader">Suche bevorstehende Männer-Profi-Spiele...</div>';
+      container.innerHTML = '<div class="loader">Lade bevorstehende Männer-Spiele & Vereinslogos...</div>';
 
       try {
         const res = await fetch(`/api/matches?days=${encodeURIComponent(days)}&league=${encodeURIComponent(currentLeague)}&q=${encodeURIComponent(q)}`);
@@ -904,17 +1082,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
                 <span>🏆 ${escapeHtml(m.league)}</span>
                 <span class="kickoff-badge">🕒 ${escapeHtml(m.kickoff)}</span>
               </div>
-              <div class="teams-showcase" style="margin-top:12px;">
+              <div class="teams-showcase">
                 <div class="team-row">
                   <div class="team-left">
-                    ${renderCrestHtml(m.home_logo, m.home_team, false)}
+                    ${renderSmallCrest(m.home_logo, m.home_team)}
                     <span class="team-name">${escapeHtml(m.home_team)}</span>
                   </div>
                   ${m.home_record ? `<span class="team-rec">${escapeHtml(m.home_record)}</span>` : ""}
                 </div>
                 <div class="team-row">
                   <div class="team-left">
-                    ${renderCrestHtml(m.away_logo, m.away_team, false)}
+                    ${renderSmallCrest(m.away_logo, m.away_team)}
                     <span class="team-name">${escapeHtml(m.away_team)}</span>
                   </div>
                   ${m.away_record ? `<span class="team-rec">${escapeHtml(m.away_record)}</span>` : ""}
@@ -923,12 +1101,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
             </div>
             <div>
               <div class="stadium-line">${stadiumLabel}</div>
-              <button class="btn btn-sm" style="width:100%; margin-top:10px;">🏟️ Stadion & Sporttip-Analyse öffnen</button>
+              <button class="btn btn-sm" style="width:100%; margin-top:10px;">🏟️ Stadion & Match-Center öffnen</button>
             </div>
           `;
-          card.querySelector("button").addEventListener("click", () => {
-            openAnalyse(m);
-          });
+          card.addEventListener("click", () => openAnalyse(m));
           container.appendChild(card);
         });
       } catch (err) {
@@ -936,36 +1112,52 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }
     }
 
-    function renderModalHero(info, stadiumObj = null) {
+    function setFullscreenStadium(bgUrl, homeColor, awayColor) {
+      const img = document.getElementById("backdropImg");
+      const tint = document.getElementById("backdropTint");
+      img.src = bgUrl || DEFAULT_STADIUM_SVG;
+      img.onerror = () => { img.src = DEFAULT_STADIUM_SVG; };
+      tint.style.setProperty("--home-glow", (homeColor || "#e11d48") + "55");
+      tint.style.setProperty("--away-glow", (awayColor || "#3b82f6") + "45");
+    }
+
+    function buildStadiumStageHtml(info, stadiumObj = null) {
       const st = stadiumObj || {};
       const stName = st.name || info.venue_name || `Heimstadion ${info.home_team}`;
       const stCity = st.city || info.venue_city || "";
       const stCap = st.capacity ? ` • ${Number(st.capacity).toLocaleString("de-CH")} Plätze` : "";
       const bgUrl = st.image_url || DEFAULT_STADIUM_SVG;
 
-      return `
-        <div class="stadium-hero" style="--hero-accent: ${escapeHtml(info.home_color || "#e11d48")}55;">
-          <img class="stadium-bg-img" src="${escapeHtml(bgUrl)}" alt="Stadion" onerror="this.src='${DEFAULT_STADIUM_SVG}'" />
-          <div class="stadium-gradient-overlay"></div>
+      setFullscreenStadium(bgUrl, info.home_color, info.away_color);
 
-          <div class="hero-top-bar">
-            <div class="stadium-pill">🏟️ ${escapeHtml(stName)}${stCity ? " • " + escapeHtml(stCity) : ""}${escapeHtml(stCap)}</div>
-            <button class="btn btn-secondary btn-sm" onclick="closeModal()">✕ Schliessen</button>
+      return `
+        <div class="stadium-stage">
+          <div class="stadium-panorama">
+            <img src="${escapeHtml(bgUrl)}" alt="Heimstadion" onerror="this.src='${DEFAULT_STADIUM_SVG}'" />
+            <div class="stadium-panorama-fade"></div>
+            <div class="stage-top-controls">
+              <div class="stadium-badge">🏟️ ${escapeHtml(stName)}${stCity ? " • " + escapeHtml(stCity) : ""}${escapeHtml(stCap)}</div>
+              <button class="btn btn-secondary btn-sm" onclick="closeModal()">✕ Zurück zu den Spielen</button>
+            </div>
           </div>
 
-          <div class="hero-matchup">
-            <div class="hero-team">
-              ${renderCrestHtml(info.home_logo, info.home_team, true)}
-              <div class="hero-team-name">${escapeHtml(info.home_team)}</div>
-            </div>
-            <div class="hero-center-vs">
-              <div class="vs-circle">VS</div>
-              <div class="hero-kickoff">${escapeHtml(info.kickoff || "")}</div>
-              <div style="font-size:0.72rem; color:#cbd5e1;">${escapeHtml(info.league || "")}</div>
-            </div>
-            <div class="hero-team">
-              ${renderCrestHtml(info.away_logo, info.away_team, true)}
-              <div class="hero-team-name">${escapeHtml(info.away_team)}</div>
+          <div class="broadcast-header">
+            <div class="matchup-glass">
+              <div class="b-team">
+                ${renderHaloCrest(info.home_logo, info.home_team, info.home_color)}
+                <div class="b-team-name">${escapeHtml(info.home_team)}</div>
+                <div class="b-team-role">Heim</div>
+              </div>
+              <div class="b-center">
+                <div class="vs-pill">VS</div>
+                <div class="b-kickoff">${escapeHtml(info.kickoff || "")}</div>
+                <div class="b-league">${escapeHtml(info.league || "")}</div>
+              </div>
+              <div class="b-team">
+                ${renderHaloCrest(info.away_logo, info.away_team, info.away_color)}
+                <div class="b-team-name">${escapeHtml(info.away_team)}</div>
+                <div class="b-team-role">Auswärts</div>
+              </div>
             </div>
           </div>
         </div>
@@ -993,20 +1185,21 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const card = document.getElementById("modalCard");
 
       card.innerHTML = `
-        ${renderModalHero(matchPreview, null)}
-        <div class="modal-content-pad">
-          <div class="loader">🏟️ Lade Stadion-Foto, Live-Quoten & Sporttip-Profi-Kritik...</div>
+        ${buildStadiumStageHtml(matchPreview, null)}
+        <div class="glass-section" style="margin-top:14px;">
+          <div class="loader">🏟️ Lade Heimstadion-Foto, Vereinswappen, Quoten & Sporttip-Analyse...</div>
         </div>
       `;
       modal.classList.add("open");
+      document.body.style.overflow = "hidden";
 
       try {
         const res = await fetch(`/api/analyse?team=${encodeURIComponent(matchPreview.raw_home)}`);
         const json = await res.json();
         if (json.error) {
           card.innerHTML = `
-            ${renderModalHero(matchPreview, null)}
-            <div class="modal-content-pad"><div class="loader">${escapeHtml(json.error)}</div></div>
+            ${buildStadiumStageHtml(matchPreview, null)}
+            <div class="glass-section" style="margin-top:14px;"><div class="loader">${escapeHtml(json.error)}</div></div>
           `;
           return;
         }
@@ -1047,26 +1240,36 @@ HTML_PAGE = r"""<!DOCTYPE html>
         }
 
         card.innerHTML = `
-          ${renderModalHero(d, d.stadium)}
-          <div class="modal-content-pad">
-            ${oddsHtml ? `<div style="font-size:0.75rem; color:var(--muted); margin-bottom:6px; font-weight:700;">💰 MARKT-QUOTEN (KLICKEN FÜR MERKZETTEL)</div><div class="odds-strip">${oddsHtml}</div>` : ""}
+          ${buildStadiumStageHtml(d, d.stadium)}
 
-            <div class="result-section">
-              <h3>🔍 Gnadenloser Kritiker-Check & Quoten-Analyse</h3>
+          ${oddsHtml ? `<div class="odds-strip">${oddsHtml}</div>` : ""}
+
+          <div class="sub-tabs">
+            <button class="sub-tab-btn active" onclick="switchSubTab('kritik', this)">🔍 Kritiker-Check & Quoten</button>
+            <button class="sub-tab-btn" onclick="switchSubTab('maerkte', this)">🎯 Sporttip-Wettmärkte (Top 3)</button>
+            <button class="sub-tab-btn" onclick="switchSubTab('spieler', this)">👟 Torschützen & Vorlagen</button>
+          </div>
+
+          <div id="sub-kritik" class="sub-panel active">
+            <div class="glass-section">
+              <h3>🔍 Gnadenloser Kritiker-Check & Value-Analyse</h3>
               <div class="formatted-text">${formatRichText(json.analysis)}</div>
             </div>
+          </div>
 
-            <div class="result-section">
-              <h3>🎯 Beste Sporttip-Märkte</h3>
+          <div id="sub-maerkte" class="sub-panel">
+            <div class="glass-section">
+              <h3>🎯 Beste Sporttip-Märkte (Klicken für Merkzettel)</h3>
               ${parseBetCards(json.bets, d.match)}
             </div>
+          </div>
 
-            <div class="result-section">
+          <div id="sub-spieler" class="sub-panel">
+            <div class="glass-section">
               <h3>⚽ Sporttip: Spieler erzielt ein Tor</h3>
               <div class="formatted-text">${formatRichText(json.goal_players)}</div>
             </div>
-
-            <div class="result-section">
+            <div class="glass-section">
               <h3>👟 Sporttip: Spieler Torvorlagen</h3>
               <div class="formatted-text">${formatRichText(json.assist_players)}</div>
             </div>
@@ -1074,14 +1277,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
         `;
       } catch (e) {
         card.innerHTML = `
-          ${renderModalHero(matchPreview, null)}
-          <div class="modal-content-pad"><div class="loader">Verbindungsfehler bei der Analyse. Bitte erneut versuchen.</div></div>
+          ${buildStadiumStageHtml(matchPreview, null)}
+          <div class="glass-section" style="margin-top:14px;"><div class="loader">Verbindungsfehler bei der Analyse. Bitte erneut versuchen.</div></div>
         `;
       }
     }
 
     function closeModal() {
       document.getElementById("analyseModal").classList.remove("open");
+      document.body.style.overflow = "";
     }
 
     async function generateKombi() {
@@ -1114,7 +1318,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const res = await fetch("/api/value");
         const json = await res.json();
         box.innerHTML = `
-          <div class="result-section">
+          <div class="glass-section" style="margin-top:14px;">
             <div class="formatted-text">${formatRichText(json.result)}</div>
           </div>
         `;
