@@ -94,11 +94,155 @@ ESPN_MENS_LEAGUES = {
     "arg.1": ("Argentinien – Liga Profesional", "soccer_argentina_primera_division"),
 }
 
-BRANDING_LEAGUE_SLUGS = (
-    "uefa.champions", "uefa.europa", "uefa.europa.conf",
-    "sui.1", "ger.1", "eng.1", "esp.1", "ita.1", "fra.1",
-    "ned.1", "por.1", "bel.1", "aut.1", "sco.1", "gre.1", "den.1", "tur.1"
+# Ligen für den sauberen Team-Logo-Vorabruf (ohne ?limit=100)
+DOMESTIC_LOGO_SLUGS = (
+    "sui.1", "ger.1", "ger.2", "eng.1", "eng.2", "esp.1", "ita.1", "fra.1",
+    "ned.1", "por.1", "bel.1", "aut.1", "sco.1", "tur.1", "gre.1", "den.1",
+    "swe.1", "nor.1", "cze.1", "cro.1", "rou.1", "cyp.1"
 )
+
+# Direkte ESPN-Team-IDs & Klubfarben für 0ms-Sofort-Wappen
+ESPN_DIRECT_BRANDING = {
+    # Schweiz
+    "fc basel": (1896, "#E30613"),
+    "bsc young boys": (2722, "#FFCC00"),
+    "young boys": (2722, "#FFCC00"),
+    "fc zurich": (2910, "#005CA9"),
+    "fc zürich": (2910, "#005CA9"),
+    "servette": (2909, "#800020"),
+    "servette fc": (2909, "#800020"),
+    "fc lugano": (2908, "#111111"),
+    "fc st. gallen": (2911, "#008D36"),
+    "fc luzern": (2907, "#005CA9"),
+    # Deutschland
+    "bayern munich": (132, "#DC052D"),
+    "fc bayern münchen": (132, "#DC052D"),
+    "borussia dortmund": (124, "#FDE100"),
+    "bayer leverkusen": (131, "#E32221"),
+    "bayer 04 leverkusen": (131, "#E32221"),
+    "rb leipzig": (11420, "#DD0741"),
+    "eintracht frankfurt": (125, "#E1000F"),
+    "vfb stuttgart": (134, "#E32219"),
+    "borussia monchengladbach": (268, "#111111"),
+    "vfl wolfsburg": (138, "#65B32E"),
+    "sc freiburg": (126, "#111111"),
+    "tsg hoffenheim": (7911, "#1961B5"),
+    "tsg 1899 hoffenheim": (7911, "#1961B5"),
+    "werder bremen": (137, "#1D9053"),
+    "fc augsburg": (3841, "#BA3733"),
+    "union berlin": (598, "#EB1923"),
+    "mainz": (2950, "#C3141E"),
+    "vfl bochum": (121, "#005CA9"),
+    "fc st. pauli": (270, "#624839"),
+    "fc cologne": (122, "#ED1C24"),
+    # England
+    "arsenal": (359, "#EF0107"),
+    "fc arsenal": (359, "#EF0107"),
+    "aston villa": (362, "#670E36"),
+    "afc bournemouth": (349, "#DA291C"),
+    "bournemouth": (349, "#DA291C"),
+    "brentford": (337, "#E30613"),
+    "brighton & hove albion": (331, "#0057B8"),
+    "brighton and hove albion": (331, "#0057B8"),
+    "chelsea": (363, "#034694"),
+    "fc chelsea": (363, "#034694"),
+    "crystal palace": (384, "#1B458F"),
+    "everton": (368, "#003399"),
+    "fulham": (370, "#111111"),
+    "liverpool": (364, "#C8102E"),
+    "fc liverpool": (364, "#C8102E"),
+    "manchester city": (382, "#6CABDD"),
+    "manchester united": (360, "#DA291C"),
+    "newcastle united": (361, "#241F20"),
+    "nottingham forest": (393, "#DD0000"),
+    "southampton": (376, "#D71920"),
+    "tottenham hotspur": (367, "#132257"),
+    "west ham united": (371, "#7A263A"),
+    "wolverhampton wanderers": (380, "#FDB913"),
+    "leicester city": (375, "#003090"),
+    "sunderland": (366, "#EB172B"),
+    "afc sunderland": (366, "#EB172B"),
+    # Spanien
+    "real madrid": (86, "#FEBE10"),
+    "barcelona": (83, "#A50044"),
+    "fc barcelona": (83, "#A50044"),
+    "atletico madrid": (1068, "#CB3524"),
+    "atlético madrid": (1068, "#CB3524"),
+    "sevilla": (243, "#D4021D"),
+    "real betis": (244, "#0BB363"),
+    "real sociedad": (89, "#0067B1"),
+    "villarreal": (102, "#FFE667"),
+    "athletic club": (93, "#EE2523"),
+    "valencia": (94, "#EE3524"),
+    "celta vigo": (85, "#8AC3EE"),
+    "celta de vigo": (85, "#8AC3EE"),
+    "girona": (9812, "#CD2534"),
+    "getafe": (2922, "#005999"),
+    "mallorca": (84, "#E20613"),
+    "osasuna": (97, "#D91A21"),
+    # Italien
+    "internazionale": (110, "#010E80"),
+    "inter mailand": (110, "#010E80"),
+    "ac milan": (103, "#FB090B"),
+    "ac mailand": (103, "#FB090B"),
+    "juventus": (111, "#111111"),
+    "juventus turin": (111, "#111111"),
+    "napoli": (114, "#12A0D7"),
+    "as roma": (104, "#8E1F2F"),
+    "lazio": (112, "#87D8F7"),
+    "atalanta": (105, "#1E71B8"),
+    "atalanta bc": (105, "#1E71B8"),
+    "fiorentina": (109, "#482E92"),
+    "bologna": (107, "#1A2F48"),
+    "torino": (239, "#8A1E03"),
+    # Frankreich
+    "paris saint-germain": (160, "#004170"),
+    "marseille": (176, "#2FAEE0"),
+    "olympique marseille": (176, "#2FAEE0"),
+    "lyon": (167, "#004494"),
+    "as monaco": (174, "#E51B22"),
+    "monaco": (174, "#E51B22"),
+    "lille": (166, "#E01E13"),
+    "nice": (2502, "#111111"),
+    "lens": (175, "#EC1C24"),
+    "rennes": (169, "#E4002B"),
+    "stade rennes": (169, "#E4002B"),
+    "strasbourg": (180, "#009FE3"),
+    # Weitere Top-Klubs Europa
+    "ajax": (139, "#D2122E"),
+    "ajax amsterdam": (139, "#D2122E"),
+    "psv eindhoven": (148, "#ED1C24"),
+    "feyenoord": (142, "#EE1C25"),
+    "az alkmaar": (140, "#DB0029"),
+    "fc twente": (152, "#E30613"),
+    "fc twente enschede": (152, "#E30613"),
+    "benfica": (1929, "#E83030"),
+    "benfica lissabon": (1929, "#E83030"),
+    "fc porto": (437, "#00428C"),
+    "sporting cp": (2250, "#008057"),
+    "club brugge": (570, "#005CA9"),
+    "anderlecht": (554, "#502E91"),
+    "rsc anderlecht": (554, "#502E91"),
+    "fc salzburg": (2790, "#DD0741"),
+    "sturm graz": (2791, "#111111"),
+    "sk sturm graz": (2791, "#111111"),
+    "celtic": (256, "#018749"),
+    "celtic glasgow": (256, "#018749"),
+    "rangers": (257, "#1B458F"),
+    "galatasaray": (432, "#A90432"),
+    "fenerbahce": (436, "#FFED00"),
+    "besiktas": (1895, "#111111"),
+    "besiktas jk": (1895, "#111111"),
+    "olympiacos": (435, "#D4001A"),
+    "olympiakos piraeus": (435, "#D4001A"),
+    "olympiakos piräus": (435, "#D4001A"),
+    "paok salonika": (438, "#111111"),
+    "fc copenhagen": (909, "#005CA9"),
+    "fc kopenhagen": (909, "#005CA9"),
+    "dinamo zagreb": (597, "#004B93"),
+    "red star belgrade": (2554, "#E30613"),
+    "roter stern belgrad": (2554, "#E30613"),
+}
 
 ODDS_SPORT_TITLE_DE = {
     "soccer_uefa_champs_league": "International – UEFA Champions League",
@@ -200,6 +344,7 @@ TEAM_NAME_DE = {
     "Newcastle United": "Newcastle United",
     "West Ham United": "West Ham United",
     "Brighton & Hove Albion": "Brighton & Hove Albion",
+    "Brighton and Hove Albion": "Brighton & Hove Albion",
     "Wolverhampton Wanderers": "Wolverhampton Wanderers",
     "Leicester City": "Leicester City",
     "Ipswich Town": "Ipswich Town",
@@ -497,7 +642,7 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
             return data
 
     req_headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.2; +https://bet-analyst-bot-84mc.onrender.com)",
+        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.3; +https://bet-analyst-bot-84mc.onrender.com)",
         "Accept": "application/json",
     }
     if headers:
@@ -667,7 +812,7 @@ def _team_dedup_token(name: str) -> str:
 
 
 # ==============================================================================
-# LOGO & STADION-MEDIA ENGINE (REINE VEREINSWAPPEN – KEINE SPIELERFOTOS)
+# LOGO & STADION-MEDIA ENGINE (3-STUFIGE WAPPEN-ERKENNUNG)
 # ==============================================================================
 
 def _register_team_branding(raw_name: str, de_name: str, logo: str, color: str):
@@ -681,15 +826,24 @@ def _register_team_branding(raw_name: str, de_name: str, logo: str, color: str):
                 TEAM_BRANDING_CACHE[tok] = (logo, color)
 
 
+# Sofort-Katalog beim Start befüllen
+for _t_key, (_espn_id, _t_col) in ESPN_DIRECT_BRANDING.items():
+    _cdn_url = f"https://a.espncdn.com/i/teamlogos/soccer/500/{_espn_id}.png"
+    _register_team_branding(_t_key, to_german_team_name(_t_key), _cdn_url, _t_col)
+
+
 def _preload_espn_team_rosters():
-    """Lädt einmalig alle offiziellen Vereinswappen & Farben aus den ESPN-Ligen (24h Cache)."""
+    """Lädt einmalig alle offiziellen Vereinswappen & Farben aus 22 ESPN-Ligen (ohne Query-Params)."""
     global ESPN_ROSTERS_PRELOADED
     if ESPN_ROSTERS_PRELOADED:
         return
 
+    loaded_leagues = 0
+
     def fetch_league_teams(slug):
-        data = cached_get(f"{ESPN_BASE}/{slug}/teams", params={"limit": "100"}, ttl=86400)
+        data = cached_get(f"{ESPN_BASE}/{slug}/teams", ttl=86400)
         sports = data.get("sports", []) if isinstance(data, dict) else []
+        count = 0
         for sp in sports:
             for lg in sp.get("leagues", []):
                 for tw in lg.get("teams", []):
@@ -698,43 +852,63 @@ def _preload_espn_team_rosters():
                     col = _clean_hex_color(t.get("color"), "#e11d48")
                     if not logo:
                         continue
+                    count += 1
                     for field in (t.get("displayName"), t.get("name"), t.get("shortDisplayName")):
                         if field:
                             _register_team_branding(field, to_german_team_name(field), logo, col)
+        return count
 
     with ThreadPoolExecutor(max_workers=8) as ex:
-        list(ex.map(fetch_league_teams, BRANDING_LEAGUE_SLUGS))
-    ESPN_ROSTERS_PRELOADED = True
+        results = list(ex.map(fetch_league_teams, DOMESTIC_LOGO_SLUGS))
+        loaded_leagues = sum(1 for r in results if r > 0)
+
+    if loaded_leagues >= 5:
+        ESPN_ROSTERS_PRELOADED = True
 
 
-def _fetch_sportsdb_badge(raw_name: str, fallback_color: str) -> tuple[str, str]:
-    """Holt ein echtes transparentes Vereinswappen (strBadge) von TheSportsDB – niemals Spielerfotos."""
+def _fetch_commons_club_logo(raw_name: str, fallback_color: str) -> tuple[str, str]:
+    """Durchsucht gezielt den Datei-Namensraum (File:) von Wikimedia Commons nach Vereinswappen."""
     if not raw_name:
         return "", fallback_color
 
     clean_q = re.sub(r"\b(KSA|1999|1893|1899)\b", "", raw_name, flags=re.IGNORECASE).strip()
     data = cached_get(
-        "https://www.thesportsdb.com/api/v1/json/3/searchteams.php",
-        params={"t": clean_q},
+        "https://commons.wikimedia.org/w/api.php",
+        params={
+            "action": "query",
+            "generator": "search",
+            "gsrnamespace": "6",
+            "gsrsearch": f'"{clean_q}" (logo OR crest OR badge OR escudo OR wappen)',
+            "gsrlimit": "3",
+            "prop": "imageinfo",
+            "iiprop": "url|size",
+            "iiurlwidth": "240",
+            "format": "json",
+        },
         ttl=86400,
     )
-    teams = data.get("teams") if isinstance(data, dict) else None
-    if not isinstance(teams, list):
-        return "", fallback_color
+    pages = data.get("query", {}).get("pages", {}) if isinstance(data, dict) else {}
+    bad_words = ("stadium", "arena", "map", "kit", "jersey", "flag", "photo", "match")
 
-    for t in teams:
-        if str(t.get("strSport", "")).lower() != "soccer":
+    for page in sorted(pages.values(), key=lambda x: x.get("index", 99)):
+        title_l = page.get("title", "").lower()
+        if any(bw in title_l for bw in bad_words):
             continue
-        badge = t.get("strBadge") or t.get("strTeamBadge") or ""
-        if badge:
-            col = _clean_hex_color(t.get("strColour1"), fallback_color)
-            return badge, col
+        ii = page.get("imageinfo", [{}])[0] if page.get("imageinfo") else {}
+        thumb = ii.get("thumburl") or ii.get("url") or ""
+        w = ii.get("thumbwidth") or ii.get("width") or 0
+        h = ii.get("thumbheight") or ii.get("height") or 0
+        if not thumb:
+            continue
+        if w and h and (w / max(h, 1)) > 1.55:
+            continue
+        return thumb, fallback_color
 
     return "", fallback_color
 
 
 def _resolve_team_logo_and_color(raw_name: str, de_name: str, existing_logo: str = "", existing_color: str = "#e11d48", allow_remote: bool = True) -> tuple[str, str]:
-    """Findet echte Vereinswappen (ESPN-Katalog -> TheSportsDB Badge). Nutzt NIEMALS Wikipedia-Spielerbilder."""
+    """Findet Vereinswappen (1. ESPN-CDN-Katalog -> 2. 22 ESPN-Ligen -> 3. Wikimedia Commons File-Suche)."""
     if existing_logo:
         _register_team_branding(raw_name, de_name, existing_logo, existing_color)
         return existing_logo, existing_color
@@ -752,10 +926,10 @@ def _resolve_team_logo_and_color(raw_name: str, de_name: str, existing_logo: str
     if not allow_remote:
         return "", existing_color
 
-    badge, col = _fetch_sportsdb_badge(raw_name, existing_color)
-    if badge:
-        _register_team_branding(raw_name, de_name, badge, col)
-        return badge, col
+    logo, col = _fetch_commons_club_logo(raw_name, existing_color)
+    if logo:
+        _register_team_branding(raw_name, de_name, logo, col)
+        return logo, col
 
     return "", existing_color
 
@@ -1035,7 +1209,7 @@ def _fetch_mens_games_from_odds_api() -> list[dict]:
 
 
 def _enrich_missing_logos_fast(games: list[dict]) -> None:
-    """Ergänzt fehlende Vereinswappen über ESPN-Teamkataloge + TheSportsDB parallel."""
+    """Ergänzt fehlende Vereinswappen über ESPN-Teamkataloge + Wikimedia Commons."""
     _preload_espn_team_rosters()
 
     for g in games:
@@ -1064,8 +1238,8 @@ def _enrich_missing_logos_fast(games: list[dict]) -> None:
             g["away_logo"] = logo
             g["away_color"] = col
 
-    with ThreadPoolExecutor(max_workers=10) as ex:
-        list(ex.map(fill_one, missing[:45]))
+    with ThreadPoolExecutor(max_workers=8) as ex:
+        list(ex.map(fill_one, missing[:50]))
 
 
 def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
