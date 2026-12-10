@@ -53,6 +53,7 @@ HTTP_SESSION.mount("http://", HTTP_ADAPTER)
 API_CACHE = {}
 TEAM_BRANDING_CACHE = {}
 ESPN_ROSTERS_PRELOADED = False
+ODDS_API_QUOTA_EXHAUSTED = False
 CACHE_TTL_SECONDS = 600
 
 # Ausschliesslich verifizierte MÄNNER-Profi-Ligen (ESPN-Slug -> (Deutscher Titel, Odds-API-Key))
@@ -94,7 +95,7 @@ ESPN_MENS_LEAGUES = {
     "arg.1": ("Argentinien – Liga Profesional", "soccer_argentina_primera_division"),
 }
 
-# Ligen für den sauberen Team-Logo-Vorabruf (ohne ?limit=100)
+# Ligen für den sauberen Team-Logo-Vorabruf
 DOMESTIC_LOGO_SLUGS = (
     "sui.1", "ger.1", "ger.2", "eng.1", "eng.2", "esp.1", "ita.1", "fra.1",
     "ned.1", "por.1", "bel.1", "aut.1", "sco.1", "tur.1", "gre.1", "den.1",
@@ -276,19 +277,6 @@ ODDS_SPORT_TITLE_DE = {
     "soccer_brazil_campeonato": "Brasilien – Série A",
     "soccer_argentina_primera_division": "Argentinien – Liga Profesional",
 }
-
-PRIORITY_ODDS_LEAGUES = (
-    "upcoming",
-    "soccer_uefa_champs_league",
-    "soccer_uefa_europa_league",
-    "soccer_uefa_europa_conference_league",
-    "soccer_switzerland_superleague",
-    "soccer_germany_bundesliga",
-    "soccer_epl",
-    "soccer_spain_la_liga",
-    "soccer_italy_serie_a",
-    "soccer_france_ligue_one",
-)
 
 # Deutsche Teamnamen (wie auf Sporttip Schweiz angezeigt)
 TEAM_NAME_DE = {
@@ -642,7 +630,7 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
             return data
 
     req_headers = {
-        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.3; +https://bet-analyst-bot-84mc.onrender.com)",
+        "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.4; +https://bet-analyst-bot-84mc.onrender.com)",
         "Accept": "application/json",
     }
     if headers:
@@ -826,19 +814,16 @@ def _register_team_branding(raw_name: str, de_name: str, logo: str, color: str):
                 TEAM_BRANDING_CACHE[tok] = (logo, color)
 
 
-# Sofort-Katalog beim Start befüllen
 for _t_key, (_espn_id, _t_col) in ESPN_DIRECT_BRANDING.items():
     _cdn_url = f"https://a.espncdn.com/i/teamlogos/soccer/500/{_espn_id}.png"
     _register_team_branding(_t_key, to_german_team_name(_t_key), _cdn_url, _t_col)
 
 
 def _preload_espn_team_rosters():
-    """Lädt einmalig alle offiziellen Vereinswappen & Farben aus 22 ESPN-Ligen (ohne Query-Params)."""
+    """Lädt einmalig alle offiziellen Vereinswappen & Farben aus 22 ESPN-Ligen."""
     global ESPN_ROSTERS_PRELOADED
     if ESPN_ROSTERS_PRELOADED:
         return
-
-    loaded_leagues = 0
 
     def fetch_league_teams(slug):
         data = cached_get(f"{ESPN_BASE}/{slug}/teams", ttl=86400)
@@ -860,10 +845,8 @@ def _preload_espn_team_rosters():
 
     with ThreadPoolExecutor(max_workers=8) as ex:
         results = list(ex.map(fetch_league_teams, DOMESTIC_LOGO_SLUGS))
-        loaded_leagues = sum(1 for r in results if r > 0)
-
-    if loaded_leagues >= 5:
-        ESPN_ROSTERS_PRELOADED = True
+        if sum(1 for r in results if r > 0) >= 5:
+            ESPN_ROSTERS_PRELOADED = True
 
 
 def _fetch_commons_club_logo(raw_name: str, fallback_color: str) -> tuple[str, str]:
@@ -1014,13 +997,13 @@ def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_te
 
 
 # ==============================================================================
-# DATENQUELLEN: ESPN MÄNNER-LIGEN (DATUMSBEREICH) + THE ODDS API
+# DATENQUELLEN: ESPN MÄNNER-LIGEN (EINZELDATUM) + THE ODDS API
 # ==============================================================================
 
-def _fetch_single_espn_league_range(slug: str, date_range_str: str) -> list[dict]:
-    """Fragt exakt EINE verifizierte Männer-Liga für einen Datumsbereich bei ESPN ab."""
+def _fetch_single_espn_league(slug: str, date_yyyymmdd: str) -> list[dict]:
+    """Fragt exakt EINE verifizierte Männer-Liga für ein konkretes Datum (YYYYMMDD) bei ESPN ab."""
     league_title, odds_key = ESPN_MENS_LEAGUES[slug]
-    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", params={"dates": date_range_str, "limit": "100"})
+    data = cached_get(f"{ESPN_BASE}/{slug}/scoreboard", params={"dates": date_yyyymmdd})
     events = data.get("events", []) if isinstance(data, dict) else []
     if not events:
         return []
@@ -1120,19 +1103,36 @@ def _fetch_single_espn_league_range(slug: str, date_range_str: str) -> list[dict
 
 
 def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
-    if not ODDS_API_KEY:
+    global ODDS_API_QUOTA_EXHAUSTED
+    if not ODDS_API_KEY or ODDS_API_QUOTA_EXHAUSTED:
         return []
     now_utc_iso = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
-    res = cached_get(
-        f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds",
-        params={
-            "apiKey": ODDS_API_KEY,
-            "regions": "eu",
-            "markets": markets,
-            "oddsFormat": "decimal",
-            "commenceTimeFrom": now_utc_iso,
-        },
-    )
+    params = {
+        "apiKey": ODDS_API_KEY,
+        "regions": "eu",
+        "markets": markets,
+        "oddsFormat": "decimal",
+        "commenceTimeFrom": now_utc_iso,
+    }
+    url = f"https://api.the-odds-api.com/v4/sports/{sport_key}/odds"
+    cache_key = (url, tuple(sorted(params.items())))
+    now = time.time()
+    if cache_key in API_CACHE and now - API_CACHE[cache_key][0] < CACHE_TTL_SECONDS:
+        res = API_CACHE[cache_key][1]
+    else:
+        try:
+            r = HTTP_SESSION.get(url, params=params, timeout=8)
+            if r.status_code in (401, 402):
+                ODDS_API_QUOTA_EXHAUSTED = True
+                return []
+            if r.status_code != 200:
+                return []
+            res = r.json()
+            if isinstance(res, list):
+                API_CACHE[cache_key] = (now, res)
+        except Exception:
+            return []
+
     if not isinstance(res, list):
         return []
     now_ts = int(time.time()) + 120
@@ -1140,16 +1140,8 @@ def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
 
 
 def _fetch_mens_games_from_odds_api() -> list[dict]:
-    """Holt bevorstehende Männer-Fussballspiele parallel aus den Top-Ligen & Upcoming von The Odds API."""
-    raw_games = []
-    with ThreadPoolExecutor(max_workers=8) as executor:
-        futures = [executor.submit(fetch_odds_for_sport, sk, "h2h") for sk in PRIORITY_ODDS_LEAGUES]
-        for f in as_completed(futures):
-            try:
-                raw_games.extend(f.result())
-            except Exception:
-                continue
-
+    """Ergänzt bevorstehende Spiele über einen einzigen Odds-API-Aufruf (spart API-Credits)."""
+    raw_games = fetch_odds_for_sport("upcoming", "h2h")
     results = []
     seen_ids = set()
     for og in raw_games:
@@ -1243,23 +1235,24 @@ def _enrich_missing_logos_fast(games: list[dict]) -> None:
 
 
 def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
-    """Kombiniert alle 35 ESPN-Männer-Ligen + The Odds API Top-Ligen ohne Duplikate."""
+    """Kombiniert alle 35 ESPN-Männer-Ligen (Einzeldatum) + The Odds API ohne Duplikate."""
     now_swiss = datetime.now(SWISS_TZ)
     target_dates = {(now_swiss + timedelta(days=o)).date() for o in days_offsets}
 
-    min_dt = now_swiss + timedelta(days=min(days_offsets))
-    max_dt = now_swiss + timedelta(days=max(days_offsets) + 1)
-    date_range_str = f"{min_dt.strftime('%Y%m%d')}-{max_dt.strftime('%Y%m%d')}"
+    # +1 Tag Puffer wegen ESPN-Zeitzonen-Versatz bei Abendspielen (z. B. 21:00 Uhr MEZ)
+    query_offsets = sorted(set(days_offsets) | {max(days_offsets) + 1})
 
     combined = []
     seen = set()
 
-    with ThreadPoolExecutor(max_workers=10) as executor:
-        futures = [
-            executor.submit(_fetch_single_espn_league_range, slug, date_range_str)
-            for slug in ESPN_MENS_LEAGUES
-        ]
-        for future in as_completed(futures):
+    tasks = []
+    with ThreadPoolExecutor(max_workers=12) as executor:
+        for offset in query_offsets:
+            d_str = (now_swiss + timedelta(days=offset)).strftime("%Y%m%d")
+            for slug in ESPN_MENS_LEAGUES:
+                tasks.append(executor.submit(_fetch_single_espn_league, slug, d_str))
+
+        for future in as_completed(tasks):
             try:
                 for g in future.result():
                     g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
@@ -1707,9 +1700,9 @@ def build_kombi_ticket(count: int, league_filter: str = None, goals_only: bool =
             return f"In den nächsten 3 Tagen wurden keine bevorstehenden Männer-Spiele für {' in '.join(filter_parts)} gefunden.", 0
         return "Aktuell stehen keine bevorstehenden Spiele für eine Kombi an.", 0
 
-    active_odds_keys = list({g["odds_key"] for g in matching_games if g["odds_key"]})[:8] + ["upcoming"]
+    active_odds_keys = list({g["odds_key"] for g in matching_games if g["odds_key"]})[:4] + ["upcoming"]
     all_odds_games = []
-    with ThreadPoolExecutor(max_workers=8) as executor:
+    with ThreadPoolExecutor(max_workers=5) as executor:
         futures = [executor.submit(fetch_odds_for_sport, s_key, "h2h,totals") for s_key in active_odds_keys]
         for f in as_completed(futures):
             all_odds_games.extend(f.result())
@@ -1860,6 +1853,8 @@ Format (halte jeden Eintrag kompakt auf 2 Zeilen, damit alle {actual_count} Spie
 def scan_sharp_money() -> str:
     if not ODDS_API_KEY:
         return "⚠️ `ODDS_API_KEY` fehlt in den Umgebungsvariablen."
+    if ODDS_API_QUOTA_EXHAUSTED:
+        return "⚠️ Das kostenlose Monatskontingent von The Odds API (500 Anfragen) ist aktuell erschöpft."
 
     sport_keys = (
         "upcoming",
