@@ -4,11 +4,14 @@ from fastapi.responses import HTMLResponse, JSONResponse
 
 
 def create_app(engine) -> FastAPI:
-    app = FastAPI(title="Sporttip Profi-Kritiker Web-App")
+    app = FastAPI(title="Sporttip Match-Center & Profi-Kritiker")
 
     @app.get("/", response_class=HTMLResponse)
     async def index():
-        return HTMLResponse(content=HTML_PAGE)
+        return HTMLResponse(
+            content=HTML_PAGE,
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
 
     @app.get("/api/matches")
     async def api_matches(
@@ -41,6 +44,12 @@ def create_app(engine) -> FastAPI:
                 "home_team": g["home_team"],
                 "away_team": g["away_team"],
                 "raw_home": g["raw_home"],
+                "home_logo": g.get("home_logo", ""),
+                "away_logo": g.get("away_logo", ""),
+                "home_color": g.get("home_color", "#e11d48"),
+                "away_color": g.get("away_color", "#3b82f6"),
+                "venue_name": g.get("venue_name", ""),
+                "venue_city": g.get("venue_city", ""),
                 "league": g["league"],
                 "kickoff": engine.format_swiss_time(g["timestamp"], include_date=True) + " Uhr",
                 "home_record": g.get("home_record", ""),
@@ -99,40 +108,45 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
-  <meta name="theme-color" content="#0b0f17" />
+  <meta name="theme-color" content="#070b12" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>Sporttip Profi-Kritiker & Analyse</title>
+  <title>Sporttip Match-Center & Profi-Kritiker</title>
   <style>
     :root {
-      --bg: #0b0f17;
-      --card: #131a26;
-      --card-hover: #1a2333;
-      --border: #243044;
+      --bg: #070b12;
+      --surface: #0f1623;
+      --surface-2: #151f30;
+      --border: rgba(148, 163, 184, 0.14);
+      --border-strong: rgba(148, 163, 184, 0.28);
       --accent: #e11d48;
-      --accent-soft: rgba(225, 29, 72, 0.15);
+      --accent-glow: rgba(225, 29, 72, 0.32);
       --green: #10b981;
       --gold: #f59e0b;
-      --text: #f1f5f9;
+      --text: #f8fafc;
       --muted: #94a3b8;
     }
-    * { box-sizing: border-box; margin: 0; padding: 0; }
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
     body {
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
-      background: var(--bg);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
+      background: radial-gradient(circle at top center, #111b2e 0%, var(--bg) 52%);
       color: var(--text);
       line-height: 1.5;
-      padding-bottom: 80px;
+      min-height: 100vh;
+      padding-bottom: 90px;
     }
+
     header {
-      background: linear-gradient(135deg, #111827 0%, #1e1b2e 100%);
+      background: rgba(7, 11, 18, 0.85);
+      backdrop-filter: blur(14px);
+      -webkit-backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
-      padding: 16px 20px;
+      padding: 14px 20px;
       position: sticky;
       top: 0;
-      z-index: 50;
+      z-index: 40;
     }
     .header-inner {
-      max-width: 1050px;
+      max-width: 1120px;
       margin: 0 auto;
       display: flex;
       justify-content: space-between;
@@ -147,179 +161,484 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-size: 1.15rem;
       letter-spacing: -0.02em;
     }
+    .brand-icon {
+      width: 34px;
+      height: 34px;
+      border-radius: 10px;
+      background: linear-gradient(135deg, #e11d48, #9f1239);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.1rem;
+      box-shadow: 0 4px 14px var(--accent-glow);
+    }
     .brand-badge {
-      background: var(--accent);
-      color: #fff;
-      font-size: 0.72rem;
-      padding: 3px 8px;
+      background: rgba(225, 29, 72, 0.16);
+      color: #fda4af;
+      border: 1px solid rgba(225, 29, 72, 0.35);
+      font-size: 0.7rem;
+      padding: 2px 8px;
       border-radius: 6px;
       text-transform: uppercase;
+      letter-spacing: 0.04em;
     }
     .status-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
       font-size: 0.78rem;
-      color: var(--green);
+      font-weight: 600;
+      color: #6ee7b7;
       background: rgba(16, 185, 129, 0.12);
       border: 1px solid rgba(16, 185, 129, 0.3);
-      padding: 4px 10px;
+      padding: 5px 11px;
       border-radius: 999px;
       white-space: nowrap;
     }
+    .pulse-dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: #10b981;
+      box-shadow: 0 0 8px #10b981;
+    }
+
     .nav-tabs {
-      max-width: 1050px;
-      margin: 14px auto 0;
+      max-width: 1120px;
+      margin: 16px auto 0;
       padding: 0 16px;
       display: flex;
       gap: 8px;
       overflow-x: auto;
+      scrollbar-width: none;
     }
+    .nav-tabs::-webkit-scrollbar { display: none; }
     .tab-btn {
-      background: var(--card);
+      background: var(--surface);
       color: var(--muted);
       border: 1px solid var(--border);
-      padding: 10px 16px;
-      border-radius: 10px;
-      font-weight: 600;
-      font-size: 0.9rem;
+      padding: 10px 18px;
+      border-radius: 12px;
+      font-weight: 700;
+      font-size: 0.88rem;
       cursor: pointer;
       white-space: nowrap;
-      transition: all 0.15s;
+      transition: all 0.18s ease;
     }
+    .tab-btn:hover { color: var(--text); border-color: var(--border-strong); }
     .tab-btn.active {
-      background: var(--accent);
+      background: linear-gradient(135deg, #e11d48, #be123c);
       color: #fff;
-      border-color: var(--accent);
+      border-color: transparent;
+      box-shadow: 0 6px 18px var(--accent-glow);
     }
+
     main {
-      max-width: 1050px;
+      max-width: 1120px;
       margin: 18px auto;
       padding: 0 16px;
     }
-    .panel { display: none; }
+    .panel { display: none; animation: fadeIn 0.2s ease; }
     .panel.active { display: block; }
+    @keyframes fadeIn { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+
     .filter-bar {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
-      gap: 10px;
-      background: var(--card);
-      padding: 14px;
-      border-radius: 14px;
+      grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+      gap: 12px;
+      background: var(--surface);
+      padding: 16px;
+      border-radius: 16px;
       border: 1px solid var(--border);
-      margin-bottom: 18px;
+      margin-bottom: 20px;
+      box-shadow: 0 8px 24px rgba(0, 0, 0, 0.25);
     }
     label {
       display: block;
-      font-size: 0.76rem;
+      font-size: 0.74rem;
       color: var(--muted);
-      margin-bottom: 4px;
-      font-weight: 600;
+      margin-bottom: 5px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
     }
     select, input[type="text"], input[type="number"] {
       width: 100%;
-      background: #0b0f17;
+      background: #080d16;
       color: var(--text);
       border: 1px solid var(--border);
-      padding: 10px 12px;
-      border-radius: 9px;
+      padding: 11px 13px;
+      border-radius: 10px;
       font-size: 0.92rem;
       outline: none;
     }
     select:focus, input:focus { border-color: var(--accent); }
+
     .btn {
-      background: var(--accent);
+      background: linear-gradient(135deg, #e11d48, #be123c);
       color: #fff;
       border: none;
-      padding: 11px 16px;
-      border-radius: 9px;
+      padding: 11px 18px;
+      border-radius: 10px;
       font-weight: 700;
       font-size: 0.9rem;
       cursor: pointer;
       display: inline-flex;
       align-items: center;
       justify-content: center;
-      gap: 6px;
-      transition: opacity 0.15s;
+      gap: 7px;
+      transition: transform 0.12s, box-shadow 0.15s;
+      box-shadow: 0 4px 14px rgba(225, 29, 72, 0.25);
     }
-    .btn:hover { opacity: 0.9; }
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(225, 29, 72, 0.38); }
     .btn-secondary {
-      background: #1e293b;
-      border: 1px solid var(--border);
+      background: var(--surface-2);
+      border: 1px solid var(--border-strong);
       color: var(--text);
+      box-shadow: none;
     }
-    .btn-sm { padding: 7px 12px; font-size: 0.82rem; }
+    .btn-secondary:hover { background: #1e293b; box-shadow: none; }
+    .btn-sm { padding: 8px 13px; font-size: 0.82rem; border-radius: 9px; }
+
     .matches-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fill, minmax(310px, 1fr));
-      gap: 12px;
+      grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
+      gap: 14px;
     }
     .match-card {
-      background: var(--card);
+      position: relative;
+      overflow: hidden;
+      background: linear-gradient(180deg, var(--surface) 0%, #0b111d 100%);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 15px;
+      border-radius: 16px;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       justify-content: space-between;
-      gap: 12px;
-      transition: border-color 0.15s;
+      gap: 14px;
+      transition: transform 0.16s ease, border-color 0.16s ease, box-shadow 0.16s ease;
     }
-    .match-card:hover { border-color: #3b4d6b; }
+    .match-card::before {
+      content: "";
+      position: absolute;
+      top: 0; left: 0; right: 0;
+      height: 3px;
+      background: linear-gradient(90deg, var(--club-home, #e11d48), var(--club-away, #3b82f6));
+      opacity: 0.9;
+    }
+    .match-card:hover {
+      transform: translateY(-2px);
+      border-color: var(--border-strong);
+      box-shadow: 0 12px 28px rgba(0, 0, 0, 0.35);
+    }
     .match-meta {
       display: flex;
       justify-content: space-between;
-      font-size: 0.78rem;
+      align-items: center;
+      font-size: 0.76rem;
       color: var(--muted);
       gap: 8px;
     }
-    .match-teams {
-      font-size: 1.05rem;
+    .kickoff-badge {
+      background: rgba(255, 255, 255, 0.06);
+      color: #e2e8f0;
+      padding: 3px 8px;
+      border-radius: 6px;
       font-weight: 700;
-      margin: 4px 0;
+      white-space: nowrap;
     }
-    .match-records {
-      font-size: 0.8rem;
+    .teams-showcase {
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      margin: 2px 0;
+    }
+    .team-row {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+    }
+    .team-left {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      min-width: 0;
+    }
+    .team-crest {
+      width: 28px;
+      height: 28px;
+      object-fit: contain;
+      flex-shrink: 0;
+      filter: drop-shadow(0 2px 4px rgba(0,0,0,0.4));
+    }
+    .crest-fallback {
+      width: 28px;
+      height: 28px;
+      border-radius: 50%;
+      background: rgba(255,255,255,0.08);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 0.75rem;
+      font-weight: 800;
       color: var(--muted);
+      flex-shrink: 0;
     }
+    .team-name {
+      font-size: 1rem;
+      font-weight: 700;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .team-rec {
+      font-size: 0.75rem;
+      color: var(--muted);
+      background: rgba(255,255,255,0.04);
+      padding: 2px 7px;
+      border-radius: 5px;
+      flex-shrink: 0;
+    }
+    .stadium-line {
+      font-size: 0.78rem;
+      color: #cbd5e1;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      padding-top: 8px;
+      border-top: 1px solid rgba(148, 163, 184, 0.08);
+    }
+
     .result-box {
-      background: var(--card);
+      background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 14px;
-      padding: 18px;
+      border-radius: 16px;
+      padding: 20px;
       margin-top: 16px;
     }
     .result-section {
-      background: #0d131f;
+      background: #0a101b;
       border: 1px solid var(--border);
-      border-radius: 11px;
-      padding: 14px;
-      margin-top: 12px;
+      border-radius: 13px;
+      padding: 16px;
+      margin-top: 14px;
     }
     .result-section h3 {
       font-size: 0.96rem;
       color: var(--gold);
-      margin-bottom: 8px;
-    }
-    .odds-pills {
+      margin-bottom: 10px;
       display: flex;
-      flex-wrap: wrap;
-      gap: 8px;
-      margin: 10px 0;
-    }
-    .odd-pill {
-      background: #0b0f17;
-      border: 1px solid var(--border);
-      padding: 6px 12px;
-      border-radius: 8px;
-      font-size: 0.86rem;
-      font-weight: 600;
+      align-items: center;
+      gap: 6px;
     }
     .formatted-text {
       font-size: 0.92rem;
       color: #e2e8f0;
-      white-space: pre-line;
+      line-height: 1.62;
     }
+    .formatted-text p { margin-bottom: 8px; }
+    .formatted-text p:last-child { margin-bottom: 0; }
+    .badge-safe {
+      background: rgba(16, 185, 129, 0.16);
+      color: #6ee7b7;
+      border: 1px solid rgba(16, 185, 129, 0.35);
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .badge-mid {
+      background: rgba(245, 158, 11, 0.16);
+      color: #fcd34d;
+      border: 1px solid rgba(245, 158, 11, 0.35);
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+    .badge-risk {
+      background: rgba(239, 68, 68, 0.16);
+      color: #fca5a5;
+      border: 1px solid rgba(239, 68, 68, 0.35);
+      padding: 1px 7px;
+      border-radius: 6px;
+      font-size: 0.8rem;
+      font-weight: 700;
+    }
+
+    .bet-pick-card {
+      background: linear-gradient(135deg, #101929 0%, #0d1422 100%);
+      border: 1px solid var(--border-strong);
+      border-left: 3px solid var(--green);
+      border-radius: 11px;
+      padding: 12px 14px;
+      margin-bottom: 10px;
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+    }
+    .bet-pick-card:last-child { margin-bottom: 0; }
+
+    /* STADIUM HERO MODAL */
+    .modal-overlay {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(3, 6, 12, 0.86);
+      backdrop-filter: blur(8px);
+      -webkit-backdrop-filter: blur(8px);
+      z-index: 100;
+      overflow-y: auto;
+      padding: 16px 12px 40px;
+    }
+    .modal-overlay.open { display: block; }
+    .modal-card {
+      max-width: 820px;
+      margin: 0 auto;
+      background: var(--surface);
+      border: 1px solid var(--border-strong);
+      border-radius: 20px;
+      overflow: hidden;
+      box-shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+    }
+    .stadium-hero {
+      position: relative;
+      min-height: 270px;
+      background: #090e18;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 18px 20px 22px;
+      overflow: hidden;
+    }
+    .stadium-bg-img {
+      position: absolute;
+      inset: 0;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      object-position: center;
+      filter: brightness(0.68) contrast(1.06);
+      transform: scale(1.02);
+    }
+    .stadium-gradient-overlay {
+      position: absolute;
+      inset: 0;
+      background:
+        radial-gradient(circle at 20% 20%, var(--hero-accent, rgba(225,29,72,0.35)), transparent 60%),
+        linear-gradient(180deg, rgba(7,11,18,0.28) 0%, rgba(15,22,35,0.95) 100%);
+    }
+    .hero-top-bar {
+      position: relative;
+      z-index: 2;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      flex-wrap: wrap;
+    }
+    .stadium-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      background: rgba(7, 11, 18, 0.78);
+      backdrop-filter: blur(8px);
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #f8fafc;
+      font-size: 0.8rem;
+      font-weight: 700;
+      padding: 6px 13px;
+      border-radius: 999px;
+    }
+    .hero-matchup {
+      position: relative;
+      z-index: 2;
+      display: grid;
+      grid-template-columns: 1fr auto 1fr;
+      align-items: center;
+      gap: 14px;
+      margin-top: 26px;
+      text-align: center;
+    }
+    .hero-team {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 8px;
+    }
+    .hero-crest {
+      width: 64px;
+      height: 64px;
+      object-fit: contain;
+      filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.75));
+    }
+    .hero-crest-fallback {
+      width: 64px;
+      height: 64px;
+      border-radius: 50%;
+      background: rgba(15,23,42,0.75);
+      border: 1px solid rgba(255,255,255,0.25);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 1.3rem;
+      font-weight: 800;
+    }
+    .hero-team-name {
+      font-size: 1.1rem;
+      font-weight: 800;
+      text-shadow: 0 2px 12px rgba(0,0,0,0.9);
+    }
+    .hero-center-vs {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 4px;
+    }
+    .vs-circle {
+      background: rgba(7, 11, 18, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      padding: 5px 13px;
+      border-radius: 999px;
+      font-size: 0.8rem;
+      font-weight: 800;
+      letter-spacing: 0.08em;
+    }
+    .hero-kickoff {
+      font-size: 0.8rem;
+      color: #e2e8f0;
+      font-weight: 700;
+      text-shadow: 0 1px 6px rgba(0,0,0,0.9);
+    }
+    .modal-content-pad {
+      padding: 16px 20px 22px;
+    }
+
+    .odds-strip {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
+      gap: 8px;
+      margin-bottom: 6px;
+    }
+    .odd-btn {
+      background: #090e18;
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 8px 10px;
+      color: var(--text);
+      cursor: pointer;
+      text-align: center;
+      transition: all 0.14s;
+    }
+    .odd-btn:hover { border-color: var(--green); background: rgba(16, 185, 129, 0.1); }
+    .odd-btn span { display: block; font-size: 0.72rem; color: var(--muted); }
+    .odd-btn strong { font-size: 0.98rem; color: #fff; }
+
     .loader {
       text-align: center;
-      padding: 32px 16px;
+      padding: 36px 16px;
       color: var(--muted);
       font-weight: 600;
     }
@@ -327,7 +646,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       display: flex;
       align-items: center;
       gap: 8px;
-      padding-top: 22px;
+      padding-top: 24px;
       font-size: 0.88rem;
       cursor: pointer;
     }
@@ -336,38 +655,18 @@ HTML_PAGE = r"""<!DOCTYPE html>
       justify-content: space-between;
       align-items: center;
       gap: 10px;
-      background: #0d131f;
+      background: #0a101b;
       border: 1px solid var(--border);
-      padding: 12px;
-      border-radius: 10px;
+      padding: 12px 14px;
+      border-radius: 11px;
       margin-bottom: 8px;
     }
-    .modal-overlay {
-      display: none;
-      position: fixed;
-      inset: 0;
-      background: rgba(5, 8, 15, 0.84);
-      z-index: 100;
-      overflow-y: auto;
-      padding: 20px 12px;
-    }
-    .modal-overlay.open { display: block; }
-    .modal-card {
-      max-width: 780px;
-      margin: 0 auto;
-      background: var(--card);
-      border: 1px solid var(--border);
-      border-radius: 16px;
-      padding: 20px;
-    }
-    .modal-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: flex-start;
-      gap: 12px;
-      border-bottom: 1px solid var(--border);
-      padding-bottom: 12px;
-      margin-bottom: 14px;
+
+    @media (max-width: 560px) {
+      .hero-crest { width: 48px; height: 48px; }
+      .hero-team-name { font-size: 0.95rem; }
+      .stadium-hero { min-height: 225px; padding: 14px; }
+      .modal-content-pad { padding: 14px; }
     }
   </style>
 </head>
@@ -375,15 +674,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <header>
     <div class="header-inner">
       <div class="brand">
-        <span>⚽ Sporttip Analyst</span>
-        <span class="brand-badge">Swisslos DE</span>
+        <div class="brand-icon">🏟️</div>
+        <span>Sporttip Match-Center</span>
+        <span class="brand-badge">v2 • Swisslos DE</span>
       </div>
-      <div class="status-pill">● 24/7 Cloud Live</div>
+      <div class="status-pill"><span class="pulse-dot"></span> 24/7 Live</div>
     </div>
   </header>
 
   <nav class="nav-tabs">
-    <button class="tab-btn active" onclick="switchTab('spiele', this)">⚽ Spiele & Analyse</button>
+    <button class="tab-btn active" onclick="switchTab('spiele', this)">⚽ Spiele & Stadien</button>
     <button class="tab-btn" onclick="switchTab('kombi', this)">🎟️ Kombi-Generator</button>
     <button class="tab-btn" onclick="switchTab('value', this)">🔥 Sharp-Money Value</button>
     <button class="tab-btn" onclick="switchTab('merkzettel', this)">🧾 Merkzettel (<span id="slipCount">0</span>)</button>
@@ -448,7 +748,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <!-- TAB 3: SHARP-MONEY VALUE -->
     <section id="tab-value" class="panel">
       <div class="result-box" style="margin-top:0;">
-        <h2 style="font-size:1.1rem; margin-bottom:6px;">🔥 Pinnacle vs. Markt Value-Scanner</h2>
+        <h2 style="font-size:1.12rem; margin-bottom:6px;">🔥 Pinnacle vs. Markt Value-Scanner</h2>
         <p style="color:var(--muted); font-size:0.88rem; margin-bottom:14px;">
           Vergleicht scharfe Profi-Quoten (Pinnacle) mit dem Gesamtmarkt und zeigt bevorstehende Spiele, bei denen Profi-Geld die Quote gedrückt hat.
         </p>
@@ -461,7 +761,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <section id="tab-merkzettel" class="panel">
       <div class="result-box" style="margin-top:0;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
-          <h2 style="font-size:1.1rem;">🧾 Mein Sporttip-Merkzettel</h2>
+          <h2 style="font-size:1.12rem;">🧾 Mein Sporttip-Merkzettel</h2>
           <button class="btn btn-secondary btn-sm" onclick="clearSlip()">🗑️ Alle löschen</button>
         </div>
         <div id="slipItems"></div>
@@ -472,30 +772,47 @@ HTML_PAGE = r"""<!DOCTYPE html>
           </div>
           <div style="display:flex; flex-direction:column; justify-content:center;">
             <span style="font-size:0.8rem; color:var(--muted);">Geschätzter Gewinn (CHF)</span>
-            <strong id="payoutDisplay" style="font-size:1.2rem; color:var(--green);">0.00 CHF</strong>
+            <strong id="payoutDisplay" style="font-size:1.25rem; color:var(--green);">0.00 CHF</strong>
           </div>
         </div>
       </div>
     </section>
   </main>
 
-  <!-- ANALYSE MODAL -->
+  <!-- STADIUM HERO ANALYSE MODAL -->
   <div id="analyseModal" class="modal-overlay" onclick="if(event.target===this) closeModal()">
-    <div class="modal-card">
-      <div class="modal-header">
-        <div>
-          <div id="modalLeague" style="font-size:0.8rem; color:var(--muted);"></div>
-          <h2 id="modalTitle" style="font-size:1.2rem; margin-top:2px;">Spiel-Analyse</h2>
-        </div>
-        <button class="btn btn-secondary btn-sm" onclick="closeModal()">✕ Schliessen</button>
-      </div>
-      <div id="modalBody"></div>
-    </div>
+    <div class="modal-card" id="modalCard"></div>
   </div>
 
   <script>
     let searchTimer = null;
     let betSlip = JSON.parse(localStorage.getItem("sporttip_slip") || "[]");
+
+    const DEFAULT_STADIUM_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420">
+        <defs>
+          <radialGradient id="fl1" cx="20%" cy="15%" r="55%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
+            <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
+          </radialGradient>
+          <radialGradient id="fl2" cx="80%" cy="15%" r="55%">
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
+            <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
+          </radialGradient>
+          <linearGradient id="pitch" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#065f46" stop-opacity="0.6"/>
+            <stop offset="100%" stop-color="#022c22" stop-opacity="0.95"/>
+          </linearGradient>
+        </defs>
+        <rect width="1200" height="420" fill="#090e18"/>
+        <ellipse cx="600" cy="270" rx="560" ry="165" fill="none" stroke="#475569" stroke-width="28"/>
+        <ellipse cx="600" cy="285" rx="480" ry="130" fill="url(#pitch)" stroke="#10b981" stroke-opacity="0.45" stroke-width="2.5"/>
+        <line x1="600" y1="155" x2="600" y2="415" stroke="#10b981" stroke-opacity="0.35" stroke-width="2"/>
+        <circle cx="600" cy="285" r="55" fill="none" stroke="#10b981" stroke-opacity="0.35" stroke-width="2"/>
+        <rect width="1200" height="420" fill="url(#fl1)"/>
+        <rect width="1200" height="420" fill="url(#fl2)"/>
+      </svg>
+    `);
 
     function switchTab(tabId, btnEl) {
       document.querySelectorAll(".panel").forEach(p => p.classList.remove("active"));
@@ -518,10 +835,27 @@ HTML_PAGE = r"""<!DOCTYPE html>
         .replace(/"/g, "&quot;");
     }
 
-    function formatMarkdownLite(text) {
-      return escapeHtml(text)
-        .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
-        .replace(/\*(.*?)\*/g, "<em>$1</em>");
+    function formatRichText(text) {
+      const lines = String(text || "").split("\n").filter(l => l.trim() !== "");
+      return lines.map(line => {
+        let html = escapeHtml(line)
+          .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
+          .replace(/\*(.*?)\*/g, "<em>$1</em>")
+          .replace(/🟢 Eher sicher/g, '<span class="badge-safe">🟢 Eher sicher</span>')
+          .replace(/🟡 Mittel/g, '<span class="badge-mid">🟡 Mittel</span>')
+          .replace(/🔴 Eher unsicher/g, '<span class="badge-risk">🔴 Eher unsicher</span>');
+        return `<p>${html}</p>`;
+      }).join("");
+    }
+
+    function renderCrestHtml(logoUrl, teamName, large = false) {
+      const initials = escapeHtml((teamName || "?").replace(/^FC\s+|^BSC\s+|^AS\s+|^AC\s+/i, "").slice(0, 2).toUpperCase());
+      const clsImg = large ? "hero-crest" : "team-crest";
+      const clsFb = large ? "hero-crest-fallback" : "crest-fallback";
+      if (!logoUrl) {
+        return `<div class="${clsFb}">${initials}</div>`;
+      }
+      return `<img class="${clsImg}" src="${escapeHtml(logoUrl)}" alt="" onerror="this.outerHTML='<div class=\\'${clsFb}\\'>${initials}</div>'" />`;
     }
 
     async function loadMatches() {
@@ -536,7 +870,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const res = await fetch(`/api/matches?days=${encodeURIComponent(days)}&league=${encodeURIComponent(currentLeague)}&q=${encodeURIComponent(q)}`);
         const json = await res.json();
 
-        // Wettbewerbe im Dropdown aktualisieren
         if (json.leagues && json.leagues.length > 0) {
           const existing = leagueSelect.value;
           leagueSelect.innerHTML = '<option value="">Alle Männer-Profi-Ligen</option>';
@@ -558,23 +891,43 @@ HTML_PAGE = r"""<!DOCTYPE html>
         json.matches.forEach(m => {
           const card = document.createElement("div");
           card.className = "match-card";
-          const recText = (m.home_record || m.away_record)
-            ? `Bilanz: ${escapeHtml(m.home_record || "-")} vs. ${escapeHtml(m.away_record || "-")}`
-            : "Sporttip Männer-Wettbewerb";
+          card.style.setProperty("--club-home", m.home_color || "#e11d48");
+          card.style.setProperty("--club-away", m.away_color || "#3b82f6");
+
+          const stadiumLabel = m.venue_name
+            ? `🏟️ ${escapeHtml(m.venue_name)}${m.venue_city ? " (" + escapeHtml(m.venue_city) + ")" : ""}`
+            : `🏟️ Heimstadion ${escapeHtml(m.home_team)}`;
 
           card.innerHTML = `
             <div>
               <div class="match-meta">
                 <span>🏆 ${escapeHtml(m.league)}</span>
-                <span>🕒 ${escapeHtml(m.kickoff)}</span>
+                <span class="kickoff-badge">🕒 ${escapeHtml(m.kickoff)}</span>
               </div>
-              <div class="match-teams">${escapeHtml(m.match)}</div>
-              <div class="match-records">${recText}</div>
+              <div class="teams-showcase" style="margin-top:12px;">
+                <div class="team-row">
+                  <div class="team-left">
+                    ${renderCrestHtml(m.home_logo, m.home_team, false)}
+                    <span class="team-name">${escapeHtml(m.home_team)}</span>
+                  </div>
+                  ${m.home_record ? `<span class="team-rec">${escapeHtml(m.home_record)}</span>` : ""}
+                </div>
+                <div class="team-row">
+                  <div class="team-left">
+                    ${renderCrestHtml(m.away_logo, m.away_team, false)}
+                    <span class="team-name">${escapeHtml(m.away_team)}</span>
+                  </div>
+                  ${m.away_record ? `<span class="team-rec">${escapeHtml(m.away_record)}</span>` : ""}
+                </div>
+              </div>
             </div>
-            <button class="btn btn-sm" data-team="${encodeURIComponent(m.raw_home)}">🧠 Profi-Kritik & Sporttip-Tipps</button>
+            <div>
+              <div class="stadium-line">${stadiumLabel}</div>
+              <button class="btn btn-sm" style="width:100%; margin-top:10px;">🏟️ Stadion & Sporttip-Analyse öffnen</button>
+            </div>
           `;
-          card.querySelector("button").addEventListener("click", function () {
-            openAnalyse(decodeURIComponent(this.getAttribute("data-team")), m.match, m.league);
+          card.querySelector("button").addEventListener("click", () => {
+            openAnalyse(m);
           });
           container.appendChild(card);
         });
@@ -583,69 +936,147 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }
     }
 
-    async function openAnalyse(teamQuery, matchTitle, leagueTitle) {
+    function renderModalHero(info, stadiumObj = null) {
+      const st = stadiumObj || {};
+      const stName = st.name || info.venue_name || `Heimstadion ${info.home_team}`;
+      const stCity = st.city || info.venue_city || "";
+      const stCap = st.capacity ? ` • ${Number(st.capacity).toLocaleString("de-CH")} Plätze` : "";
+      const bgUrl = st.image_url || DEFAULT_STADIUM_SVG;
+
+      return `
+        <div class="stadium-hero" style="--hero-accent: ${escapeHtml(info.home_color || "#e11d48")}55;">
+          <img class="stadium-bg-img" src="${escapeHtml(bgUrl)}" alt="Stadion" onerror="this.src='${DEFAULT_STADIUM_SVG}'" />
+          <div class="stadium-gradient-overlay"></div>
+
+          <div class="hero-top-bar">
+            <div class="stadium-pill">🏟️ ${escapeHtml(stName)}${stCity ? " • " + escapeHtml(stCity) : ""}${escapeHtml(stCap)}</div>
+            <button class="btn btn-secondary btn-sm" onclick="closeModal()">✕ Schliessen</button>
+          </div>
+
+          <div class="hero-matchup">
+            <div class="hero-team">
+              ${renderCrestHtml(info.home_logo, info.home_team, true)}
+              <div class="hero-team-name">${escapeHtml(info.home_team)}</div>
+            </div>
+            <div class="hero-center-vs">
+              <div class="vs-circle">VS</div>
+              <div class="hero-kickoff">${escapeHtml(info.kickoff || "")}</div>
+              <div style="font-size:0.72rem; color:#cbd5e1;">${escapeHtml(info.league || "")}</div>
+            </div>
+            <div class="hero-team">
+              ${renderCrestHtml(info.away_logo, info.away_team, true)}
+              <div class="hero-team-name">${escapeHtml(info.away_team)}</div>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function parseBetCards(betsText, matchName) {
+      const blocks = String(betsText || "").split(/(?=1️⃣|2️⃣|3️⃣)/).map(b => b.trim()).filter(Boolean);
+      if (blocks.length === 0) {
+        return `<div class="formatted-text">${formatRichText(betsText)}</div>`;
+      }
+      return blocks.map(blk => {
+        const cleanLabel = blk.split("\n")[0].replace(/\*\*/g, "").replace(/^[1-3]️⃣\s*/, "").trim();
+        return `
+          <div class="bet-pick-card">
+            <div class="formatted-text" style="flex:1;">${formatRichText(blk)}</div>
+            <button class="btn btn-secondary btn-sm" onclick="addToSlip('${escapeHtml(matchName).replace(/'/g, "\\'")}', '${escapeHtml(cleanLabel).replace(/'/g, "\\'")}', 1.85)">+ Schein</button>
+          </div>
+        `;
+      }).join("");
+    }
+
+    async function openAnalyse(matchPreview) {
       const modal = document.getElementById("analyseModal");
-      const body = document.getElementById("modalBody");
-      document.getElementById("modalTitle").textContent = matchTitle;
-      document.getElementById("modalLeague").textContent = leagueTitle;
-      body.innerHTML = '<div class="loader">🧠 KI-Kritiker prüft Quoten, Form, Kader & Sporttip-Märkte...</div>';
+      const card = document.getElementById("modalCard");
+
+      card.innerHTML = `
+        ${renderModalHero(matchPreview, null)}
+        <div class="modal-content-pad">
+          <div class="loader">🏟️ Lade Stadion-Foto, Live-Quoten & Sporttip-Profi-Kritik...</div>
+        </div>
+      `;
       modal.classList.add("open");
 
       try {
-        const res = await fetch(`/api/analyse?team=${encodeURIComponent(teamQuery)}`);
+        const res = await fetch(`/api/analyse?team=${encodeURIComponent(matchPreview.raw_home)}`);
         const json = await res.json();
         if (json.error) {
-          body.innerHTML = `<div class="loader">${escapeHtml(json.error)}</div>`;
+          card.innerHTML = `
+            ${renderModalHero(matchPreview, null)}
+            <div class="modal-content-pad"><div class="loader">${escapeHtml(json.error)}</div></div>
+          `;
           return;
         }
 
         const d = json.data;
         const odds = d.best_odds || {};
         const tot = d.totals_odds || {};
-        const oddsHtml = odds["1"] > 0
-          ? `<div class="odd-pill">1: <strong>${odds["1"]}</strong></div>
-             <div class="odd-pill">X: <strong>${odds["X"]}</strong></div>
-             <div class="odd-pill">2: <strong>${odds["2"]}</strong></div>`
-          : `<div class="odd-pill">1X2-Quoten folgen</div>`;
-        const totHtml = tot.over > 0
-          ? `<div class="odd-pill">Over ${tot.line}: <strong>${tot.over}</strong></div>
-             <div class="odd-pill">Under ${tot.line}: <strong>${tot.under}</strong></div>`
-          : "";
+        const mEsc = escapeHtml(d.match).replace(/'/g, "\\'");
 
-        body.innerHTML = `
-          <div style="font-size:0.85rem; color:var(--muted);">🕒 Anstoss: ${escapeHtml(d.kickoff)}</div>
-          <div class="odds-pills">${oddsHtml}${totHtml}</div>
+        let oddsHtml = "";
+        if (odds["1"] > 0) {
+          oddsHtml += `
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Endergebnis: Sieg ${escapeHtml(d.home_team).replace(/'/g, "\\'")}', ${odds['1']})">
+              <span>1 • ${escapeHtml(d.home_team)}</span>
+              <strong>${odds["1"]}</strong>
+            </button>
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Endergebnis: Unentschieden (X)', ${odds['X']})">
+              <span>X • Remis</span>
+              <strong>${odds["X"]}</strong>
+            </button>
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Endergebnis: Sieg ${escapeHtml(d.away_team).replace(/'/g, "\\'")}', ${odds['2']})">
+              <span>2 • ${escapeHtml(d.away_team)}</span>
+              <strong>${odds["2"]}</strong>
+            </button>
+          `;
+        }
+        if (tot.over > 0) {
+          oddsHtml += `
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Over ${tot.line} Tore', ${tot.over})">
+              <span>Over ${tot.line} Tore</span>
+              <strong>${tot.over}</strong>
+            </button>
+            <button class="odd-btn" onclick="addToSlip('${mEsc}', 'Under ${tot.line} Tore', ${tot.under})">
+              <span>Under ${tot.line} Tore</span>
+              <strong>${tot.under}</strong>
+            </button>
+          `;
+        }
 
-          <div class="result-section">
-            <h3>🔍 Gnadenloser Kritiker-Check & Quoten-Analyse</h3>
-            <div class="formatted-text">${formatMarkdownLite(json.analysis)}</div>
-          </div>
+        card.innerHTML = `
+          ${renderModalHero(d, d.stadium)}
+          <div class="modal-content-pad">
+            ${oddsHtml ? `<div style="font-size:0.75rem; color:var(--muted); margin-bottom:6px; font-weight:700;">💰 MARKT-QUOTEN (KLICKEN FÜR MERKZETTEL)</div><div class="odds-strip">${oddsHtml}</div>` : ""}
 
-          <div class="result-section">
-            <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; margin-bottom:8px;">
-              <h3 style="margin:0;">🎯 Beste Sporttip-Märkte</h3>
-              <button class="btn btn-secondary btn-sm" id="addSlipBtn">+ Auf Merkzettel</button>
+            <div class="result-section">
+              <h3>🔍 Gnadenloser Kritiker-Check & Quoten-Analyse</h3>
+              <div class="formatted-text">${formatRichText(json.analysis)}</div>
             </div>
-            <div class="formatted-text">${formatMarkdownLite(json.bets)}</div>
-          </div>
 
-          <div class="result-section">
-            <h3>⚽ Sporttip: Spieler erzielt ein Tor</h3>
-            <div class="formatted-text">${formatMarkdownLite(json.goal_players)}</div>
-          </div>
+            <div class="result-section">
+              <h3>🎯 Beste Sporttip-Märkte</h3>
+              ${parseBetCards(json.bets, d.match)}
+            </div>
 
-          <div class="result-section">
-            <h3>👟 Sporttip: Spieler Torvorlagen</h3>
-            <div class="formatted-text">${formatMarkdownLite(json.assist_players)}</div>
+            <div class="result-section">
+              <h3>⚽ Sporttip: Spieler erzielt ein Tor</h3>
+              <div class="formatted-text">${formatRichText(json.goal_players)}</div>
+            </div>
+
+            <div class="result-section">
+              <h3>👟 Sporttip: Spieler Torvorlagen</h3>
+              <div class="formatted-text">${formatRichText(json.assist_players)}</div>
+            </div>
           </div>
         `;
-
-        document.getElementById("addSlipBtn").addEventListener("click", () => {
-          const firstLine = (json.bets || "").split("\n").find(l => l.trim().length > 4) || "Sporttip Empfehlung";
-          addToSlip(d.match, firstLine.replace(/\*\*/g, ""), 1.85);
-        });
       } catch (e) {
-        body.innerHTML = '<div class="loader">Verbindungsfehler bei der Analyse. Bitte erneut versuchen.</div>';
+        card.innerHTML = `
+          ${renderModalHero(matchPreview, null)}
+          <div class="modal-content-pad"><div class="loader">Verbindungsfehler bei der Analyse. Bitte erneut versuchen.</div></div>
+        `;
       }
     }
 
@@ -668,7 +1099,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const json = await res.json();
         box.innerHTML = `
           <div class="result-box">
-            <div class="formatted-text">${formatMarkdownLite(json.result)}</div>
+            <div class="formatted-text">${formatRichText(json.result)}</div>
           </div>
         `;
       } catch (e) {
@@ -684,7 +1115,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const json = await res.json();
         box.innerHTML = `
           <div class="result-section">
-            <div class="formatted-text">${formatMarkdownLite(json.result)}</div>
+            <div class="formatted-text">${formatRichText(json.result)}</div>
           </div>
         `;
       } catch (e) {
@@ -700,7 +1131,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       betSlip.push({ match, pick, odd: Number(odd) || 1.80 });
       localStorage.setItem("sporttip_slip", JSON.stringify(betSlip));
       updateSlipBadge();
-      alert("Zum Sporttip-Merkzettel hinzugefügt!");
+      alert("✅ Zum Sporttip-Merkzettel hinzugefügt!");
     }
 
     function removeFromSlip(idx) {
@@ -721,7 +1152,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       const container = document.getElementById("slipItems");
       const stake = Number(document.getElementById("stakeInput").value) || 0;
       if (betSlip.length === 0) {
-        container.innerHTML = '<p style="color:var(--muted); font-size:0.9rem;">Noch keine Tipps gespeichert. Öffne bei einem Spiel die Analyse und klicke auf «+ Auf Merkzettel».</p>';
+        container.innerHTML = '<p style="color:var(--muted); font-size:0.9rem;">Noch keine Tipps gespeichert. Öffne ein Spiel und klicke auf eine Quote oder «+ Schein».</p>';
         document.getElementById("payoutDisplay").textContent = "0.00 CHF";
         return;
       }
