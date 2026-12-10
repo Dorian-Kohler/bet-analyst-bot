@@ -918,30 +918,67 @@ def fetch_match_data(team_query: str):
 
 
 def run_gemini(prompt: str) -> str:
-    """Schneller Gemini-Call ohne langes Thinking-Budget und mit hartem Timeout."""
-    models_to_try = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
+    """Aktuelle Gemini-Flash-Modelle mit automatischer Modell-Erkennung als Fallback."""
+    models_to_try = [
+        "gemini-3-flash-preview",
+        "gemini-3.1-flash-lite-preview",
+        "gemini-2.5-flash",
+        "gemini-3.5-flash",
+        "gemini-3.5-flash-lite",
+    ]
     last_error = ""
+    gen_config = types.GenerateContentConfig(temperature=0.4)
 
-    fast_config = types.GenerateContentConfig(
-        temperature=0.4,
-        thinking_config=types.ThinkingConfig(thinking_budget=0),
-    )
+    def try_models(model_list):
+        nonlocal last_error
+        for model_name in model_list:
+            for _ in range(2):
+                try:
+                    response = ai_client.models.generate_content(
+                        model=model_name,
+                        contents=prompt,
+                        config=gen_config,
+                    )
+                    if response and response.text:
+                        return response.text.strip()
+                except Exception as e:
+                    last_error = str(e)
+                    print(f"[Gemini Fehler mit {model_name}]: {last_error}")
+                    if "503" in last_error or "UNAVAILABLE" in last_error:
+                        time.sleep(2)
+                        continue
+                    break
+        return None
 
-    for model_name in models_to_try:
-        try:
-            response = ai_client.models.generate_content(
-                model=model_name,
-                contents=prompt,
-                config=fast_config,
-            )
-            if response and response.text:
-                return response.text.strip()
-        except Exception as e:
-            last_error = str(e)
-            print(f"[Gemini Fehler mit {model_name}]: {last_error}")
-            continue
+    result = try_models(models_to_try)
+    if result:
+        return result
 
-    return f"⚠️ KI-Antwort hat zu lange gedauert oder Server ist ausgelastet. Bitte nochmal testen.\n*(Details: {last_error[:100]})*"
+    # Automatischer Fallback: Aktive Flash-Modelle direkt vom API-Key abfragen
+    try:
+        dynamic_models = []
+        for m in ai_client.models.list():
+            m_name = getattr(m, "name", "") or ""
+            actions = getattr(m, "supported_actions", []) or []
+            low = m_name.lower()
+            if (
+                "gemini" in low
+                and "flash" in low
+                and not any(x in low for x in ("embedding", "tts", "image", "audio", "live"))
+                and (not actions or "generateContent" in actions)
+            ):
+                clean_name = m_name.replace("models/", "")
+                if clean_name not in models_to_try:
+                    dynamic_models.append(clean_name)
+
+        if dynamic_models:
+            result = try_models(dynamic_models[:4])
+            if result:
+                return result
+    except Exception as e:
+        last_error = str(e)
+
+    return f"⚠️ KI-Antwort hat zu lange gedauert oder Server ist ausgelastet. Bitte nochmal testen.\n*(Details: {last_error[:140]})*"
 
 
 def generate_ai_analysis(data: dict) -> tuple[str, str, str, str]:
@@ -982,45 +1019,45 @@ Antworte in VIER klar getrennten Blöcken, getrennt durch exakt diese Trennlinie
 
 Block 1 (Gnadenloser Kritiker-Check & Quoten-Analyse, maximal 1900 Zeichen):
 🏠 **{data['home_team']} (Team 1 – Heim):**
-- Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
+• Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
 
 ✈️ **{data['away_team']} (Team 2 – Auswärts):**
-- Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
+• Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
 
 🔍 **Kritiker-Urteil & Value-Check:**
-- Wo liegt die Falle in diesem Spiel? Vergleich der impliziten Quoten-Wahrscheinlichkeit (1 / Quote * 100) mit der sportlichen Realität.
+• Wo liegt die Falle in diesem Spiel? Vergleich der impliziten Quoten-Wahrscheinlichkeit (1 / Quote * 100) mit der sportlichen Realität.
 
 ===WETTSCHEIN===
 
 Block 2 (Die 3 besten Sporttip-Märkte für dieses Spiel, maximal 950 Zeichen):
 1️⃣ **[Exakter Sporttip-Markt]:** **[Konkreter Tipp mit deutschem Teamnamen]** *(Risiko: Niedrig/Mittel/Hoch)*
-- **Erklärung & Wieso:** [Kurze Erklärung der Wettart + Begründung]
+• **Erklärung & Wieso:** [Kurze Erklärung der Wettart + Begründung]
 
 2️⃣ **[Exakter Sporttip-Markt]:** **[Konkreter Tipp]**
-- **Erklärung & Wieso:** [Bedeutung + Tor-/Gegentor-Begründung]
+• **Erklärung & Wieso:** [Bedeutung + Tor-/Gegentor-Begründung]
 
 3️⃣ **[Exakter Sporttip-Spezialmarkt]:** **[Konkreter Tipp mit deutschem Teamnamen]**
-- **Erklärung & Wieso:** [Warum dieser Kombi-/Halbzeit-Markt auf Sporttip den besten Value liefert]
+• **Erklärung & Wieso:** [Warum dieser Kombi-/Halbzeit-Markt auf Sporttip den besten Value liefert]
 
 ===TORE_SPIELER===
 
 Block 3 (Sporttip-Markt «Spieler erzielt ein Tor» – 3 fitte Männer-Profis, maximal 900 Zeichen):
 1. **[Spielername]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-  - *Wieso:* [Torgefahr, Elfmeter/Standards, Rolle im Team & gegnerische Abwehr]
+   • *Wieso:* [Torgefahr, Elfmeter/Standards, Rolle im Team & gegnerische Abwehr]
 2. **[Spielername 2]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-  - *Wieso:* [1 kurzer Satz Begründung]
+   • *Wieso:* [1 kurzer Satz Begründung]
 3. **[Spielername 3]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-  - *Wieso:* [1 kurzer Satz Begründung]
+   • *Wieso:* [1 kurzer Satz Begründung]
 
 ===VORLAGEN_SPIELER===
 
 Block 4 (Sporttip-Markt «Spieler Torvorlagen» – 3 fitte Männer-Profis, maximal 900 Zeichen):
 1. **[Spielername]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-  - *Wieso:* [Spielmacher-Rolle, Flanken/Standards & Assist-Risiko]
+   • *Wieso:* [Spielmacher-Rolle, Flanken/Standards & Assist-Risiko]
 2. **[Spielername 2]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-  - *Wieso:* [1 kurzer Satz Begründung]
+   • *Wieso:* [1 kurzer Satz Begründung]
 3. **[Spielername 3]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-  - *Wieso:* [1 kurzer Satz Begründung]
+   • *Wieso:* [1 kurzer Satz Begründung]
 
 Verzichte auf Floskeln oder Gewinngarantien.
 """
@@ -1205,7 +1242,7 @@ KRITIKER- & SPORTTIP-REGELN:
 
 Format (halte jeden Eintrag kompakt auf 2 Zeilen, damit alle {actual_count} Spiele sauber Platz haben):
 **1. [Heimteam DE] vs. [Auswärtsteam DE]** ([Datum & Uhrzeit]) → **[Sporttip-Markt]: [Konkreter Tipp]** *(Quote: ~X.XX)*
-- **Erklärung & Kritiker-Check:** [Kurze Bedeutung der Wette, z. B. "Bei Sieg Geld, bei Remis Einsatz zurück" oder "Mindestens 2 Tore im Spiel"] – [1 knapper Satz Statistik-Begründung]
+• **Erklärung & Kritiker-Check:** [Kurze Bedeutung der Wette, z. B. "Bei Sieg Geld, bei Remis Einsatz zurück" oder "Mindestens 2 Tore im Spiel"] – [1 knapper Satz Statistik-Begründung]
 
 (Weiter fortlaufend bis **{actual_count}.** ...)
 
