@@ -1649,13 +1649,3 @@ def start_web_server():
 
 threading.Thread(target=start_web_server, daemon=True).start()
 bot.run(DISCORD_TOKEN)
-
-def start_keep_alive_server():
-    port = int(os.environ.get("PORT", 10000))
-    server = HTTPServer(("0.0.0.0", port), HealthCheckHandler)
-    thread = threading.Thread(target=server.serve_forever, daemon=True)
-    thread.start()
-
-
-start_keep_alive_server()
-bot.run(DISCORD_TOKEN)
