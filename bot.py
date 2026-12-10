@@ -678,12 +678,12 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
     if headers:
         req_headers.update(headers)
 
-    for attempt in range(3):
+    for attempt in range(2):
         try:
-            response = HTTP_SESSION.get(url, headers=req_headers, params=params, timeout=10)
+            response = HTTP_SESSION.get(url, headers=req_headers, params=params, timeout=8)
             if response.status_code == 429:
                 print(f"[HTTP 429] {url} – Versuch {attempt + 1}")
-                time.sleep(1.5 * (attempt + 1))
+                time.sleep(1.0)
                 continue
             if response.status_code != 200:
                 print(f"[HTTP {response.status_code}] {url} {params or ''} -> {response.text[:150]}")
@@ -694,7 +694,7 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
             return data
         except Exception as e:
             print(f"[HTTP Exception] {url}: {type(e).__name__}: {e}")
-            time.sleep(0.5)
+            time.sleep(0.4)
     return {}
 
 
@@ -1232,7 +1232,7 @@ def _parse_espn_events_list(events: list, default_slug: str = "", league_lookup:
 
 def _fetch_espn_scoreboard(slug: str, date_yyyymmdd: str = "") -> list[dict]:
     """Ruft ein ESPN-Scoreboard mit Browser-Header ab (verhindert Cloud-IP-Blocks)."""
-    params = {}
+    params = {"limit": "500"} if slug == "all" else {}
     if date_yyyymmdd:
         params["dates"] = date_yyyymmdd
     headers = {
@@ -1253,7 +1253,14 @@ def _fetch_espn_scoreboard(slug: str, date_yyyymmdd: str = "") -> list[dict]:
             league_lookup[lg_id] = (lg_slug, lg_name)
 
     events = data.get("events", [])
-    return _parse_espn_events_list(events, default_slug=slug, league_lookup=league_lookup)
+    parsed = _parse_espn_events_list(events, default_slug=slug, league_lookup=league_lookup)
+    if events and not parsed:
+        states = {}
+        for ev in events:
+            st = ev.get("status", {}).get("type", {}).get("state", "?")
+            states[st] = states.get(st, 0) + 1
+        print(f"[ESPN] {slug} {date_yyyymmdd}: {len(events)} Events geladen, aber 0 übrig (Status: {states})")
+    return parsed
 
 
 def _fetch_single_espn_league(slug: str, date_yyyymmdd: str = "") -> list[dict]:
@@ -1526,30 +1533,42 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
             "sau.1",
         )
 
-        tasks = []
-        with ThreadPoolExecutor(max_workers=3) as executor:
+        started = time.time()
+        stats = {}  # Quelle -> [geladen, passend zum Tag]
+        tasks = {}
+        with ThreadPoolExecutor(max_workers=6) as executor:
             for offset in query_offsets:
                 dt = now_swiss + timedelta(days=offset)
                 d_espn = dt.strftime("%Y%m%d")
                 d_sdb = dt.strftime("%Y-%m-%d")
-                tasks.append(executor.submit(_fetch_espn_scoreboard, "all", d_espn))
-                tasks.append(executor.submit(_fetch_sportsdb_day, d_sdb))
+                tasks[executor.submit(_fetch_espn_scoreboard, "all", d_espn)] = "espn"
+                tasks[executor.submit(_fetch_sportsdb_day, d_sdb)] = "sportsdb"
                 for slug in priority_slugs:
-                    tasks.append(executor.submit(_fetch_espn_scoreboard, slug, d_espn))
+                    tasks[executor.submit(_fetch_espn_scoreboard, slug, d_espn)] = "espn"
 
             for future in as_completed(tasks):
+                src = tasks[future]
+                st = stats.setdefault(src, [0, 0])
                 try:
                     for g in future.result():
+                        st[0] += 1
                         g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
                         if g_date in target_dates:
+                            st[1] += 1
                             add_game(g)
                 except Exception as e:
-                    print(f"[Match-Fetch Fehler]: {e}")
+                    print(f"[Match-Fetch Fehler] {src}: {type(e).__name__}: {e}")
 
+        st = stats.setdefault("odds_api", [0, 0])
         for g in _fetch_mens_games_from_odds_api():
+            st[0] += 1
             g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
             if g_date in target_dates:
+                st[1] += 1
                 add_game(g)
+
+        summary = " | ".join(f"{k}: {v[0]} geladen / {v[1]} passend" for k, v in stats.items())
+        print(f"[Match-Fetch] Tage {sorted(target_dates)} in {time.time() - started:.1f}s → {summary} → {len(combined)} Spiele total")
 
     # Nur die gewünschten Tage laden (kein automatisches Auffüllen mit morgen,
     # sonst landen Spiele von morgen im Reiter "Heute")
