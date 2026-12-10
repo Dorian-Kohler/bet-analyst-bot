@@ -8,7 +8,10 @@ def create_app(engine) -> FastAPI:
 
     @app.get("/", response_class=HTMLResponse)
     async def index():
-        return HTMLResponse(content=HTML_PAGE)
+        return HTMLResponse(
+            content=HTML_PAGE,
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate, max-age=0"},
+        )
 
     @app.get("/api/matches")
     async def api_matches(
@@ -107,7 +110,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
   <meta name="theme-color" content="#070b12" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
-  <title>Sporttip Profi-Kritiker & Match-Center</title>
+  <title>Sporttip Match-Center & Profi-Kritiker</title>
   <style>
     :root {
       --bg: #070b12;
@@ -132,9 +135,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
       padding-bottom: 90px;
     }
 
-    /* HEADER */
     header {
-      background: rgba(7, 11, 18, 0.82);
+      background: rgba(7, 11, 18, 0.85);
       backdrop-filter: blur(14px);
       -webkit-backdrop-filter: blur(14px);
       border-bottom: 1px solid var(--border);
@@ -156,7 +158,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       align-items: center;
       gap: 10px;
       font-weight: 800;
-      font-size: 1.18rem;
+      font-size: 1.15rem;
       letter-spacing: -0.02em;
     }
     .brand-icon {
@@ -201,7 +203,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       box-shadow: 0 0 8px #10b981;
     }
 
-    /* NAVIGATION */
     .nav-tabs {
       max-width: 1120px;
       margin: 16px auto 0;
@@ -224,10 +225,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       white-space: nowrap;
       transition: all 0.18s ease;
     }
-    .tab-btn:hover {
-      color: var(--text);
-      border-color: var(--border-strong);
-    }
+    .tab-btn:hover { color: var(--text); border-color: var(--border-strong); }
     .tab-btn.active {
       background: linear-gradient(135deg, #e11d48, #be123c);
       color: #fff;
@@ -235,7 +233,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       box-shadow: 0 6px 18px var(--accent-glow);
     }
 
-    /* LAYOUT */
     main {
       max-width: 1120px;
       margin: 18px auto;
@@ -274,7 +271,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       border-radius: 10px;
       font-size: 0.92rem;
       outline: none;
-      transition: border-color 0.15s;
     }
     select:focus, input:focus { border-color: var(--accent); }
 
@@ -294,23 +290,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
       transition: transform 0.12s, box-shadow 0.15s;
       box-shadow: 0 4px 14px rgba(225, 29, 72, 0.25);
     }
-    .btn:hover {
-      transform: translateY(-1px);
-      box-shadow: 0 6px 20px rgba(225, 29, 72, 0.38);
-    }
+    .btn:hover { transform: translateY(-1px); box-shadow: 0 6px 20px rgba(225, 29, 72, 0.38); }
     .btn-secondary {
       background: var(--surface-2);
       border: 1px solid var(--border-strong);
       color: var(--text);
       box-shadow: none;
     }
-    .btn-secondary:hover {
-      background: #1e293b;
-      box-shadow: none;
-    }
+    .btn-secondary:hover { background: #1e293b; box-shadow: none; }
     .btn-sm { padding: 8px 13px; font-size: 0.82rem; border-radius: 9px; }
 
-    /* MATCH CARDS */
     .matches-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
@@ -335,7 +324,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       top: 0; left: 0; right: 0;
       height: 3px;
       background: linear-gradient(90deg, var(--club-home, #e11d48), var(--club-away, #3b82f6));
-      opacity: 0.85;
+      opacity: 0.9;
     }
     .match-card:hover {
       transform: translateY(-2px);
@@ -412,16 +401,15 @@ HTML_PAGE = r"""<!DOCTYPE html>
       flex-shrink: 0;
     }
     .stadium-line {
-      font-size: 0.77rem;
-      color: var(--muted);
+      font-size: 0.78rem;
+      color: #cbd5e1;
       display: flex;
       align-items: center;
-      gap: 5px;
+      gap: 6px;
       padding-top: 8px;
       border-top: 1px solid rgba(148, 163, 184, 0.08);
     }
 
-    /* RESULT BOXES */
     .result-box {
       background: var(--surface);
       border: 1px solid var(--border);
@@ -479,7 +467,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-weight: 700;
     }
 
-    /* SPORTTIP BET CARDS INSIDE MODAL */
     .bet-pick-card {
       background: linear-gradient(135deg, #101929 0%, #0d1422 100%);
       border: 1px solid var(--border-strong);
@@ -518,7 +505,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     }
     .stadium-hero {
       position: relative;
-      min-height: 235px;
+      min-height: 270px;
       background: #090e18;
       display: flex;
       flex-direction: column;
@@ -533,7 +520,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       height: 100%;
       object-fit: cover;
       object-position: center;
-      filter: brightness(0.45) contrast(1.08);
+      filter: brightness(0.68) contrast(1.06);
       transform: scale(1.02);
     }
     .stadium-gradient-overlay {
@@ -541,7 +528,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       inset: 0;
       background:
         radial-gradient(circle at 20% 20%, var(--hero-accent, rgba(225,29,72,0.35)), transparent 60%),
-        linear-gradient(180deg, rgba(7,11,18,0.45) 0%, rgba(15,22,35,0.96) 100%);
+        linear-gradient(180deg, rgba(7,11,18,0.28) 0%, rgba(15,22,35,0.95) 100%);
     }
     .hero-top-bar {
       position: relative;
@@ -556,13 +543,13 @@ HTML_PAGE = r"""<!DOCTYPE html>
       display: inline-flex;
       align-items: center;
       gap: 6px;
-      background: rgba(7, 11, 18, 0.72);
+      background: rgba(7, 11, 18, 0.78);
       backdrop-filter: blur(8px);
-      border: 1px solid rgba(255, 255, 255, 0.16);
-      color: #f1f5f9;
-      font-size: 0.78rem;
-      font-weight: 600;
-      padding: 5px 12px;
+      border: 1px solid rgba(255, 255, 255, 0.22);
+      color: #f8fafc;
+      font-size: 0.8rem;
+      font-weight: 700;
+      padding: 6px 13px;
       border-radius: 999px;
     }
     .hero-matchup {
@@ -572,7 +559,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       grid-template-columns: 1fr auto 1fr;
       align-items: center;
       gap: 14px;
-      margin-top: 22px;
+      margin-top: 26px;
       text-align: center;
     }
     .hero-team {
@@ -582,17 +569,17 @@ HTML_PAGE = r"""<!DOCTYPE html>
       gap: 8px;
     }
     .hero-crest {
-      width: 62px;
-      height: 62px;
+      width: 64px;
+      height: 64px;
       object-fit: contain;
-      filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.65));
+      filter: drop-shadow(0 6px 16px rgba(0, 0, 0, 0.75));
     }
     .hero-crest-fallback {
-      width: 62px;
-      height: 62px;
+      width: 64px;
+      height: 64px;
       border-radius: 50%;
-      background: rgba(255,255,255,0.1);
-      border: 1px solid rgba(255,255,255,0.2);
+      background: rgba(15,23,42,0.75);
+      border: 1px solid rgba(255,255,255,0.25);
       display: flex;
       align-items: center;
       justify-content: center;
@@ -600,9 +587,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       font-weight: 800;
     }
     .hero-team-name {
-      font-size: 1.08rem;
+      font-size: 1.1rem;
       font-weight: 800;
-      text-shadow: 0 2px 10px rgba(0,0,0,0.8);
+      text-shadow: 0 2px 12px rgba(0,0,0,0.9);
     }
     .hero-center-vs {
       display: flex;
@@ -611,24 +598,24 @@ HTML_PAGE = r"""<!DOCTYPE html>
       gap: 4px;
     }
     .vs-circle {
-      background: rgba(255, 255, 255, 0.1);
-      border: 1px solid rgba(255, 255, 255, 0.22);
-      padding: 5px 12px;
+      background: rgba(7, 11, 18, 0.65);
+      border: 1px solid rgba(255, 255, 255, 0.28);
+      padding: 5px 13px;
       border-radius: 999px;
-      font-size: 0.78rem;
+      font-size: 0.8rem;
       font-weight: 800;
       letter-spacing: 0.08em;
     }
     .hero-kickoff {
-      font-size: 0.78rem;
-      color: #cbd5e1;
-      font-weight: 600;
+      font-size: 0.8rem;
+      color: #e2e8f0;
+      font-weight: 700;
+      text-shadow: 0 1px 6px rgba(0,0,0,0.9);
     }
     .modal-content-pad {
       padding: 16px 20px 22px;
     }
 
-    /* CLICKABLE ODDS STRIP */
     .odds-strip {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(105px, 1fr));
@@ -645,19 +632,9 @@ HTML_PAGE = r"""<!DOCTYPE html>
       text-align: center;
       transition: all 0.14s;
     }
-    .odd-btn:hover {
-      border-color: var(--green);
-      background: rgba(16, 185, 129, 0.1);
-    }
-    .odd-btn span {
-      display: block;
-      font-size: 0.72rem;
-      color: var(--muted);
-    }
-    .odd-btn strong {
-      font-size: 0.98rem;
-      color: #fff;
-    }
+    .odd-btn:hover { border-color: var(--green); background: rgba(16, 185, 129, 0.1); }
+    .odd-btn span { display: block; font-size: 0.72rem; color: var(--muted); }
+    .odd-btn strong { font-size: 0.98rem; color: #fff; }
 
     .loader {
       text-align: center;
@@ -687,8 +664,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     @media (max-width: 560px) {
       .hero-crest { width: 48px; height: 48px; }
-      .hero-team-name { font-size: 0.94rem; }
-      .stadium-hero { min-height: 205px; padding: 14px; }
+      .hero-team-name { font-size: 0.95rem; }
+      .stadium-hero { min-height: 225px; padding: 14px; }
       .modal-content-pad { padding: 14px; }
     }
   </style>
@@ -697,16 +674,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
   <header>
     <div class="header-inner">
       <div class="brand">
-        <div class="brand-icon">⚽</div>
-        <span>Sporttip Analyst</span>
-        <span class="brand-badge">Swisslos DE</span>
+        <div class="brand-icon">🏟️</div>
+        <span>Sporttip Match-Center</span>
+        <span class="brand-badge">v2 • Swisslos DE</span>
       </div>
       <div class="status-pill"><span class="pulse-dot"></span> 24/7 Live</div>
     </div>
   </header>
 
   <nav class="nav-tabs">
-    <button class="tab-btn active" onclick="switchTab('spiele', this)">⚽ Spiele & Match-Center</button>
+    <button class="tab-btn active" onclick="switchTab('spiele', this)">⚽ Spiele & Stadien</button>
     <button class="tab-btn" onclick="switchTab('kombi', this)">🎟️ Kombi-Generator</button>
     <button class="tab-btn" onclick="switchTab('value', this)">🔥 Sharp-Money Value</button>
     <button class="tab-btn" onclick="switchTab('merkzettel', this)">🧾 Merkzettel (<span id="slipCount">0</span>)</button>
@@ -811,28 +788,27 @@ HTML_PAGE = r"""<!DOCTYPE html>
     let searchTimer = null;
     let betSlip = JSON.parse(localStorage.getItem("sporttip_slip") || "[]");
 
-    // Fallback SVG-Nachtstadion falls ein Verein kein Wikipedia/ESPN-Stadionbild hat
     const DEFAULT_STADIUM_SVG = "data:image/svg+xml;utf8," + encodeURIComponent(`
       <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 420">
         <defs>
           <radialGradient id="fl1" cx="20%" cy="15%" r="55%">
-            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
             <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
           </radialGradient>
           <radialGradient id="fl2" cx="80%" cy="15%" r="55%">
-            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.32"/>
+            <stop offset="0%" stop-color="#ffffff" stop-opacity="0.38"/>
             <stop offset="100%" stop-color="#090e18" stop-opacity="0"/>
           </radialGradient>
           <linearGradient id="pitch" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stop-color="#064e3b" stop-opacity="0.45"/>
-            <stop offset="100%" stop-color="#022c22" stop-opacity="0.9"/>
+            <stop offset="0%" stop-color="#065f46" stop-opacity="0.6"/>
+            <stop offset="100%" stop-color="#022c22" stop-opacity="0.95"/>
           </linearGradient>
         </defs>
         <rect width="1200" height="420" fill="#090e18"/>
-        <ellipse cx="600" cy="270" rx="560" ry="165" fill="none" stroke="#334155" stroke-width="26"/>
-        <ellipse cx="600" cy="285" rx="480" ry="130" fill="url(#pitch)" stroke="#10b981" stroke-opacity="0.35" stroke-width="2"/>
-        <line x1="600" y1="155" x2="600" y2="415" stroke="#10b981" stroke-opacity="0.25" stroke-width="2"/>
-        <circle cx="600" cy="285" r="55" fill="none" stroke="#10b981" stroke-opacity="0.25" stroke-width="2"/>
+        <ellipse cx="600" cy="270" rx="560" ry="165" fill="none" stroke="#475569" stroke-width="28"/>
+        <ellipse cx="600" cy="285" rx="480" ry="130" fill="url(#pitch)" stroke="#10b981" stroke-opacity="0.45" stroke-width="2.5"/>
+        <line x1="600" y1="155" x2="600" y2="415" stroke="#10b981" stroke-opacity="0.35" stroke-width="2"/>
+        <circle cx="600" cy="285" r="55" fill="none" stroke="#10b981" stroke-opacity="0.35" stroke-width="2"/>
         <rect width="1200" height="420" fill="url(#fl1)"/>
         <rect width="1200" height="420" fill="url(#fl2)"/>
       </svg>
@@ -920,7 +896,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
           const stadiumLabel = m.venue_name
             ? `🏟️ ${escapeHtml(m.venue_name)}${m.venue_city ? " (" + escapeHtml(m.venue_city) + ")" : ""}`
-            : `🏟️ Heimspiel ${escapeHtml(m.home_team)}`;
+            : `🏟️ Heimstadion ${escapeHtml(m.home_team)}`;
 
           card.innerHTML = `
             <div>
@@ -947,7 +923,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             </div>
             <div>
               <div class="stadium-line">${stadiumLabel}</div>
-              <button class="btn btn-sm" style="width:100%; margin-top:10px;">🧠 Match-Center & Sporttip-Analyse</button>
+              <button class="btn btn-sm" style="width:100%; margin-top:10px;">🏟️ Stadion & Sporttip-Analyse öffnen</button>
             </div>
           `;
           card.querySelector("button").addEventListener("click", () => {
@@ -985,7 +961,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
             <div class="hero-center-vs">
               <div class="vs-circle">VS</div>
               <div class="hero-kickoff">${escapeHtml(info.kickoff || "")}</div>
-              <div style="font-size:0.72rem; color:#94a3b8;">${escapeHtml(info.league || "")}</div>
+              <div style="font-size:0.72rem; color:#cbd5e1;">${escapeHtml(info.league || "")}</div>
             </div>
             <div class="hero-team">
               ${renderCrestHtml(info.away_logo, info.away_team, true)}
@@ -1001,7 +977,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       if (blocks.length === 0) {
         return `<div class="formatted-text">${formatRichText(betsText)}</div>`;
       }
-      return blocks.map((blk, i) => {
+      return blocks.map(blk => {
         const cleanLabel = blk.split("\n")[0].replace(/\*\*/g, "").replace(/^[1-3]️⃣\s*/, "").trim();
         return `
           <div class="bet-pick-card">
@@ -1019,7 +995,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       card.innerHTML = `
         ${renderModalHero(matchPreview, null)}
         <div class="modal-content-pad">
-          <div class="loader">🧠 Lade Stadion-Details, Live-Quoten & Sporttip-Profi-Kritik...</div>
+          <div class="loader">🏟️ Lade Stadion-Foto, Live-Quoten & Sporttip-Profi-Kritik...</div>
         </div>
       `;
       modal.classList.add("open");
