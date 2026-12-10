@@ -1634,44 +1634,66 @@ def _enrich_missing_logos_fast(games: list[dict]) -> None:
 
 
 def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
-    """Kombiniert ESPN (All-Soccer limit=500 + alle Ligen), TheSportsDB und The Odds API."""
+    """Lädt bevorstehende Männer-Spiele über ESPN & TheSportsDB mit Fallback auf kommende Tage."""
     now_swiss = datetime.now(SWISS_TZ)
-    target_dates = {(now_swiss + timedelta(days=o)).date() for o in days_offsets}
-    query_offsets = sorted(set(days_offsets) | {max(days_offsets) + 1})
-
     combined = []
     seen = set()
 
     def add_game(g):
-        g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
-        if g_date not in target_dates:
-            return
         key = f"{_team_dedup_token(g['raw_home'])}_{_team_dedup_token(g['raw_away'])}_{g['timestamp'] // 7200}"
         if key not in seen:
             seen.add(key)
             combined.append(g)
 
-    tasks = []
-    with ThreadPoolExecutor(max_workers=10) as executor:
-        tasks.append(executor.submit(_fetch_single_espn_league, "all", ""))
-        for offset in query_offsets:
-            dt = now_swiss + timedelta(days=offset)
-            d_espn = dt.strftime("%Y%m%d")
-            d_sdb = dt.strftime("%Y-%m-%d")
-            tasks.append(executor.submit(_fetch_single_espn_league, "all", d_espn))
-            tasks.append(executor.submit(_fetch_sportsdb_day, d_sdb))
-            for slug in ESPN_MENS_LEAGUES:
-                tasks.append(executor.submit(_fetch_single_espn_league, slug, d_espn))
+    def load_for_offsets(offsets_to_check):
+        target_dates = {(now_swiss + timedelta(days=o)).date() for o in offsets_to_check}
+        query_offsets = sorted(set(offsets_to_check) | {max(offsets_to_check) + 1})
+        priority_slugs = (
+            "all",
+            "uefa.champions",
+            "uefa.europa",
+            "uefa.europa.conf",
+            "sui.1",
+            "ger.1",
+            "eng.1",
+            "esp.1",
+            "ita.1",
+            "fra.1",
+            "sau.1",
+        )
 
-        for future in as_completed(tasks):
-            try:
-                for g in future.result():
-                    add_game(g)
-            except Exception:
-                continue
+        tasks = []
+        with ThreadPoolExecutor(max_workers=6) as executor:
+            tasks.append(executor.submit(_fetch_espn_scoreboard, "all", ""))
+            for offset in query_offsets:
+                dt = now_swiss + timedelta(days=offset)
+                d_espn = dt.strftime("%Y%m%d")
+                d_sdb = dt.strftime("%Y-%m-%d")
+                tasks.append(executor.submit(_fetch_espn_scoreboard, "all", d_espn))
+                tasks.append(executor.submit(_fetch_sportsdb_day, d_sdb))
+                for slug in priority_slugs:
+                    tasks.append(executor.submit(_fetch_espn_scoreboard, slug, d_espn))
 
-    for g in _fetch_mens_games_from_odds_api():
-        add_game(g)
+            for future in as_completed(tasks):
+                try:
+                    for g in future.result():
+                        g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
+                        if g_date in target_dates:
+                            add_game(g)
+                except Exception as e:
+                    print(f"[Match-Fetch Fehler]: {e}")
+
+        for g in _fetch_mens_games_from_odds_api():
+            g_date = datetime.fromtimestamp(g["timestamp"], tz=SWISS_TZ).date()
+            if g_date in target_dates:
+                add_game(g)
+
+    # 1. Gewünschte Tage laden
+    load_for_offsets(days_offsets)
+
+    # 2. Falls heute nichts mehr offen ist, automatisch auf die nächsten 2 Tage erweitern
+    if not combined and days_offsets == [0]:
+        load_for_offsets([1, 2])
 
     combined.sort(key=lambda x: x["timestamp"])
     _enrich_missing_logos_fast(combined)
