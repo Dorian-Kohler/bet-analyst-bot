@@ -3,3 +3,5 @@ requests
 python-dotenv
 google-genai
 tzdata
+fastapi
+uvicorn

@@ -1,5 +1,7 @@
+import sys
 import threading
-from http.server import HTTPServer, BaseHTTPRequestHandler
+import uvicorn
+from web import create_app
 from concurrent.futures import ThreadPoolExecutor, as_completed
 import os
 import re
@@ -12,6 +14,7 @@ import discord
 from discord.ext import commands
 from dotenv import load_dotenv
 from google import genai
+from google.genai import types
 
 # Keys aus .env / Render Environment laden
 load_dotenv()
@@ -25,8 +28,11 @@ try:
 except Exception:
     SWISS_TZ = timezone(timedelta(hours=1))
 
-# Gemini Client initialisieren
-ai_client = genai.Client(api_key=GEMINI_API_KEY)
+# Gemini Client mit hartem Timeout (35 Sekunden statt endlosem Hängen)
+ai_client = genai.Client(
+    api_key=GEMINI_API_KEY,
+    http_options=types.HttpOptions(timeout=35_000),
+)
 
 # Discord Bot Setup
 intents = discord.Intents.default()
@@ -396,20 +402,16 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
     if headers:
         req_headers.update(headers)
 
-    for attempt in range(2):
-        try:
-            response = requests.get(url, headers=req_headers, params=params, timeout=10)
-            if response.status_code != 200:
-                return {}
-            data = response.json()
-            if data:
-                API_CACHE[cache_key] = (now, data)
-            return data
-        except Exception:
-            if attempt == 0:
-                time.sleep(0.5)
-                continue
+    try:
+        response = requests.get(url, headers=req_headers, params=params, timeout=6)
+        if response.status_code != 200:
             return {}
+        data = response.json()
+        if data:
+            API_CACHE[cache_key] = (now, data)
+        return data
+    except Exception:
+        return {}
 
 
 def safe_field_text(text: str, max_len: int = 1015) -> str:
@@ -669,12 +671,12 @@ def _fetch_mens_games_from_odds_api() -> list[dict]:
 
 
 def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
-    """Ruft alle 30 Männer-Ligen auf ESPN parallel ab + ergänzt Spiele aus The Odds API."""
+    """Ruft Männer-Ligen auf ESPN parallel ab + ergänzt Spiele aus The Odds API."""
     combined = []
     seen = set()
 
     tasks = []
-    with ThreadPoolExecutor(max_workers=15) as executor:
+    with ThreadPoolExecutor(max_workers=25) as executor:
         for offset in days_offsets:
             dt = datetime.now(SWISS_TZ) + timedelta(days=offset)
             d_str = dt.strftime("%Y%m%d")
@@ -692,7 +694,6 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
             except Exception:
                 continue
 
-    # Ergänze weitere bevorstehende Männer-Spiele aus The Odds API
     max_ts = int((datetime.now(SWISS_TZ) + timedelta(days=max(days_offsets) + 1)).timestamp())
     for g in _fetch_mens_games_from_odds_api():
         if g["timestamp"] > max_ts:
@@ -821,25 +822,42 @@ def fetch_today_matches(filter_query: str = None) -> list[str]:
 
 def fetch_match_data(team_query: str):
     q_lower = team_query.lower().strip()
-    upcoming_all = get_upcoming_matches_for_days([0, 1, 2, 3, 4])
 
+    # Zuerst heute + morgen prüfen (schnell: 70 Requests), nur bei Bedarf bis Tag 4 erweitern
     matched_game = None
-    for g in upcoming_all:
-        haystack = f"{g['raw_home']} {g['home_team']} {g['raw_away']} {g['away_team']}".lower()
-        if q_lower in haystack:
-            matched_game = g
+    for day_batch in ([0, 1], [2, 3, 4]):
+        upcoming_batch = get_upcoming_matches_for_days(day_batch)
+        for g in upcoming_batch:
+            haystack = f"{g['raw_home']} {g['home_team']} {g['raw_away']} {g['away_team']}".lower()
+            if q_lower in haystack:
+                matched_game = g
+                break
+        if matched_game:
             break
 
     if not matched_game:
         return None, f"Kein bevorstehendes Männer-Spiel für **{team_query}** in den nächsten Tagen gefunden."
 
-    home_table, away_table = fetch_espn_standings_summary(
-        matched_game["espn_slug"], matched_game["raw_home"], matched_game["raw_away"]
-    )
-    details = fetch_espn_match_details(matched_game["espn_slug"], matched_game["event_id"])
-
+    # Tabelle, Details und Quoten parallel laden
     sport_key = matched_game["odds_key"] or "upcoming"
-    odds_res = fetch_odds_for_sport(sport_key, "h2h,totals")
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        f_standings = executor.submit(
+            fetch_espn_standings_summary,
+            matched_game["espn_slug"],
+            matched_game["raw_home"],
+            matched_game["raw_away"],
+        )
+        f_details = executor.submit(
+            fetch_espn_match_details,
+            matched_game["espn_slug"],
+            matched_game["event_id"],
+        )
+        f_odds = executor.submit(fetch_odds_for_sport, sport_key, "h2h,totals")
+
+        home_table, away_table = f_standings.result()
+        details = f_details.result()
+        odds_res = f_odds.result()
+
     if not odds_res and sport_key != "upcoming":
         odds_res = fetch_odds_for_sport("upcoming", "h2h,totals")
 
@@ -900,25 +918,30 @@ def fetch_match_data(team_query: str):
 
 
 def run_gemini(prompt: str) -> str:
-    models_to_try = ["gemini-3.5-flash-lite", "gemini-3.5-flash"]
+    """Schneller Gemini-Call ohne langes Thinking-Budget und mit hartem Timeout."""
+    models_to_try = ["gemini-2.5-flash", "gemini-2.5-flash-lite"]
     last_error = ""
 
-    for model_name in models_to_try:
-        for _ in range(2):
-            try:
-                response = ai_client.models.generate_content(
-                    model=model_name,
-                    contents=prompt,
-                )
-                return response.text.strip()
-            except Exception as e:
-                last_error = str(e)
-                if "503" in last_error or "UNAVAILABLE" in last_error:
-                    time.sleep(2)
-                    continue
-                break
+    fast_config = types.GenerateContentConfig(
+        temperature=0.4,
+        thinking_config=types.ThinkingConfig(thinking_budget=0),
+    )
 
-    return f"⚠️ KI-Server gerade ausgelastet. Bitte in 10 Sekunden nochmal testen.\n*(Details: {last_error[:100]})*"
+    for model_name in models_to_try:
+        try:
+            response = ai_client.models.generate_content(
+                model=model_name,
+                contents=prompt,
+                config=fast_config,
+            )
+            if response and response.text:
+                return response.text.strip()
+        except Exception as e:
+            last_error = str(e)
+            print(f"[Gemini Fehler mit {model_name}]: {last_error}")
+            continue
+
+    return f"⚠️ KI-Antwort hat zu lange gedauert oder Server ist ausgelastet. Bitte nochmal testen.\n*(Details: {last_error[:100]})*"
 
 
 def generate_ai_analysis(data: dict) -> tuple[str, str, str, str]:
@@ -959,45 +982,45 @@ Antworte in VIER klar getrennten Blöcken, getrennt durch exakt diese Trennlinie
 
 Block 1 (Gnadenloser Kritiker-Check & Quoten-Analyse, maximal 1900 Zeichen):
 🏠 **{data['home_team']} (Team 1 – Heim):**
-• Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
+- Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
 
 ✈️ **{data['away_team']} (Team 2 – Auswärts):**
-• Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
+- Kritischer Check zu Tabellenstand, Form, Torverhältnis und Ausfällen (2-3 scharfe Sätze).
 
 🔍 **Kritiker-Urteil & Value-Check:**
-• Wo liegt die Falle in diesem Spiel? Vergleich der impliziten Quoten-Wahrscheinlichkeit (1 / Quote * 100) mit der sportlichen Realität.
+- Wo liegt die Falle in diesem Spiel? Vergleich der impliziten Quoten-Wahrscheinlichkeit (1 / Quote * 100) mit der sportlichen Realität.
 
 ===WETTSCHEIN===
 
 Block 2 (Die 3 besten Sporttip-Märkte für dieses Spiel, maximal 950 Zeichen):
 1️⃣ **[Exakter Sporttip-Markt]:** **[Konkreter Tipp mit deutschem Teamnamen]** *(Risiko: Niedrig/Mittel/Hoch)*
-• **Erklärung & Wieso:** [Kurze Erklärung der Wettart + Begründung]
+- **Erklärung & Wieso:** [Kurze Erklärung der Wettart + Begründung]
 
 2️⃣ **[Exakter Sporttip-Markt]:** **[Konkreter Tipp]**
-• **Erklärung & Wieso:** [Bedeutung + Tor-/Gegentor-Begründung]
+- **Erklärung & Wieso:** [Bedeutung + Tor-/Gegentor-Begründung]
 
 3️⃣ **[Exakter Sporttip-Spezialmarkt]:** **[Konkreter Tipp mit deutschem Teamnamen]**
-• **Erklärung & Wieso:** [Warum dieser Kombi-/Halbzeit-Markt auf Sporttip den besten Value liefert]
+- **Erklärung & Wieso:** [Warum dieser Kombi-/Halbzeit-Markt auf Sporttip den besten Value liefert]
 
 ===TORE_SPIELER===
 
 Block 3 (Sporttip-Markt «Spieler erzielt ein Tor» – 3 fitte Männer-Profis, maximal 900 Zeichen):
 1. **[Spielername]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [Torgefahr, Elfmeter/Standards, Rolle im Team & gegnerische Abwehr]
+  - *Wieso:* [Torgefahr, Elfmeter/Standards, Rolle im Team & gegnerische Abwehr]
 2. **[Spielername 2]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [1 kurzer Satz Begründung]
+  - *Wieso:* [1 kurzer Satz Begründung]
 3. **[Spielername 3]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [1 kurzer Satz Begründung]
+  - *Wieso:* [1 kurzer Satz Begründung]
 
 ===VORLAGEN_SPIELER===
 
 Block 4 (Sporttip-Markt «Spieler Torvorlagen» – 3 fitte Männer-Profis, maximal 900 Zeichen):
 1. **[Spielername]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [Spielmacher-Rolle, Flanken/Standards & Assist-Risiko]
+  - *Wieso:* [Spielmacher-Rolle, Flanken/Standards & Assist-Risiko]
 2. **[Spielername 2]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [1 kurzer Satz Begründung]
+  - *Wieso:* [1 kurzer Satz Begründung]
 3. **[Spielername 3]** (*[Deutscher Teamname]*) – **[🟢 Eher sicher / 🟡 Mittel / 🔴 Eher unsicher]** *(~XX%)*
-   • *Wieso:* [1 kurzer Satz Begründung]
+  - *Wieso:* [1 kurzer Satz Begründung]
 
 Verzichte auf Floskeln oder Gewinngarantien.
 """
@@ -1042,11 +1065,12 @@ def build_kombi_ticket(count: int, league_filter: str = None, goals_only: bool =
             return f"In den nächsten 3 Tagen wurden keine bevorstehenden Männer-Spiele für {' in '.join(filter_parts)} gefunden.", 0
         return "Aktuell stehen keine bevorstehenden Spiele für eine Kombi an.", 0
 
-    active_odds_keys = {g["odds_key"] for g in matching_games if g["odds_key"]}
+    active_odds_keys = list({g["odds_key"] for g in matching_games if g["odds_key"]})[:8] + ["upcoming"]
     all_odds_games = []
-    for s_key in list(active_odds_keys)[:8]:
-        all_odds_games.extend(fetch_odds_for_sport(s_key, "h2h,totals"))
-    all_odds_games.extend(fetch_odds_for_sport("upcoming", "h2h,totals"))
+    with ThreadPoolExecutor(max_workers=9) as executor:
+        futures = [executor.submit(fetch_odds_for_sport, s_key, "h2h,totals") for s_key in active_odds_keys]
+        for f in as_completed(futures):
+            all_odds_games.extend(f.result())
 
     candidates_with_odds = []
     candidates_without_odds = []
@@ -1181,7 +1205,7 @@ KRITIKER- & SPORTTIP-REGELN:
 
 Format (halte jeden Eintrag kompakt auf 2 Zeilen, damit alle {actual_count} Spiele sauber Platz haben):
 **1. [Heimteam DE] vs. [Auswärtsteam DE]** ([Datum & Uhrzeit]) → **[Sporttip-Markt]: [Konkreter Tipp]** *(Quote: ~X.XX)*
-• **Erklärung & Kritiker-Check:** [Kurze Bedeutung der Wette, z. B. "Bei Sieg Geld, bei Remis Einsatz zurück" oder "Mindestens 2 Tore im Spiel"] – [1 knapper Satz Statistik-Begründung]
+- **Erklärung & Kritiker-Check:** [Kurze Bedeutung der Wette, z. B. "Bei Sieg Geld, bei Remis Einsatz zurück" oder "Mindestens 2 Tore im Spiel"] – [1 knapper Satz Statistik-Begründung]
 
 (Weiter fortlaufend bis **{actual_count}.** ...)
 
@@ -1195,9 +1219,20 @@ def scan_sharp_money() -> str:
     if not ODDS_API_KEY:
         return "⚠️ `ODDS_API_KEY` fehlt in den Umgebungsvariablen."
 
-    all_odds_games = fetch_odds_for_sport("upcoming", "h2h")
-    for s_key in ("soccer_uefa_champs_league", "soccer_epl", "soccer_germany_bundesliga", "soccer_italy_serie_a", "soccer_spain_la_liga", "soccer_switzerland_superleague"):
-        all_odds_games.extend(fetch_odds_for_sport(s_key, "h2h"))
+    sport_keys = (
+        "upcoming",
+        "soccer_uefa_champs_league",
+        "soccer_epl",
+        "soccer_germany_bundesliga",
+        "soccer_italy_serie_a",
+        "soccer_spain_la_liga",
+        "soccer_switzerland_superleague",
+    )
+    all_odds_games = []
+    with ThreadPoolExecutor(max_workers=7) as executor:
+        futures = [executor.submit(fetch_odds_for_sport, s_key, "h2h") for s_key in sport_keys]
+        for f in as_completed(futures):
+            all_odds_games.extend(f.result())
 
     value_spots = []
     seen_ids = set()
@@ -1425,31 +1460,32 @@ async def begriffe(ctx):
 
 @bot.command(name="limit", aliases=["status", "quota"])
 async def status_check(ctx):
-    async with ctx.typing():
-        def check_sources():
-            games_today = get_upcoming_matches_for_days([0])
-            odds_status = "Nicht geprüft"
-            if ODDS_API_KEY:
-                try:
-                    r = requests.get(
-                        "https://api.the-odds-api.com/v4/sports",
-                        params={"apiKey": ODDS_API_KEY},
-                        timeout=10,
-                    )
-                    rem = r.headers.get("x-requests-remaining", "?")
-                    used = r.headers.get("x-requests-used", "?")
-                    odds_status = f"Aktiv (Verbraucht: **{used}**, Übrig: **{rem}**)"
-                except Exception as e:
-                    odds_status = f"Fehler: {e}"
-            return (
-                f"✅ **Datenquellen-Status (Nur Männer-Profi-Ligen)**\n"
-                f"• **Bevorstehende Männer-Spiele heute:** **{len(games_today)} Spiele** gefunden\n"
-                f"• **Abgedeckte Ligen:** {len(ESPN_MENS_LEAGUES)} verifizierte Männer-Ligen + Odds API\n"
-                f"• **The Odds API (Quoten):** {odds_status}"
-            )
+    status_msg = await ctx.send("⏳ Prüfe Verbindung zu den 35 Männer-Ligen und The Odds API...")
 
-        msg = await asyncio.to_thread(check_sources)
-        await ctx.send(msg)
+    def check_sources():
+        games_today = get_upcoming_matches_for_days([0])
+        odds_status = "Nicht geprüft"
+        if ODDS_API_KEY:
+            try:
+                r = requests.get(
+                    "https://api.the-odds-api.com/v4/sports",
+                    params={"apiKey": ODDS_API_KEY},
+                    timeout=6,
+                )
+                rem = r.headers.get("x-requests-remaining", "?")
+                used = r.headers.get("x-requests-used", "?")
+                odds_status = f"Aktiv (Verbraucht: **{used}**, Übrig: **{rem}**)"
+            except Exception as e:
+                odds_status = f"Fehler: {e}"
+        return (
+            f"✅ **Datenquellen-Status (Nur Männer-Profi-Ligen)**\n"
+            f"• **Bevorstehende Männer-Spiele heute:** **{len(games_today)} Spiele** gefunden\n"
+            f"• **Abgedeckte Ligen:** {len(ESPN_MENS_LEAGUES)} verifizierte Männer-Ligen + Odds API\n"
+            f"• **The Odds API (Quoten):** {odds_status}"
+        )
+
+    msg = await asyncio.to_thread(check_sources)
+    await status_msg.edit(content=msg)
 
 
 @bot.command()
@@ -1459,34 +1495,38 @@ async def ping(ctx):
 
 @bot.command()
 async def heute(ctx, *, filter_query: str = None):
-    async with ctx.typing():
-        chunks = await asyncio.to_thread(fetch_today_matches, filter_query)
-        if not chunks:
-            msg = (
-                f"Heute keine noch bevorstehenden Männer-Sporttip-Spiele gefunden für **{filter_query}**."
-                if filter_query else
-                "Heute stehen keine noch nicht begonnenen Männer-Spiele mehr an."
-            )
-            await ctx.send(msg)
-            return
+    status_msg = await ctx.send("⏳ Lade heutige Männer-Spiele...")
+    chunks = await asyncio.to_thread(fetch_today_matches, filter_query)
+    if not chunks:
+        msg = (
+            f"Heute keine noch bevorstehenden Männer-Sporttip-Spiele gefunden für **{filter_query}**."
+            if filter_query else
+            "Heute stehen keine noch nicht begonnenen Männer-Spiele mehr an."
+        )
+        await status_msg.edit(content=msg)
+        return
 
-        total_pages = len(chunks)
-        for idx, chunk in enumerate(chunks, start=1):
-            title = (
-                f"⚽ Bevorstehende Männer-Spiele heute ({filter_query})"
-                if filter_query else
-                "⚽ Bevorstehende Männer-Spiele heute (Sporttip Deutsch)"
-            )
-            if total_pages > 1:
-                title += f" [{idx}/{total_pages}]"
+    total_pages = len(chunks)
+    for idx, chunk in enumerate(chunks, start=1):
+        title = (
+            f"⚽ Bevorstehende Männer-Spiele heute ({filter_query})"
+            if filter_query else
+            "⚽ Bevorstehende Männer-Spiele heute (Sporttip Deutsch)"
+        )
+        if total_pages > 1:
+            title += f" [{idx}/{total_pages}]"
 
-            embed = discord.Embed(
-                title=title,
-                description=chunk,
-                color=discord.Color.blue()
-            )
-            if idx == total_pages:
-                embed.set_footer(text="Befehle: !analyse <Team> | !kombi 9 champions league | !status | !hilfe")
+        embed = discord.Embed(
+            title=title,
+            description=chunk,
+            color=discord.Color.blue()
+        )
+        if idx == total_pages:
+            embed.set_footer(text="Befehle: !analyse <Team> | !kombi 9 champions league | !status | !hilfe")
+
+        if idx == 1:
+            await status_msg.edit(content=None, embed=embed)
+        else:
             await ctx.send(embed=embed)
 
 
@@ -1496,52 +1536,53 @@ async def analyse(ctx, *, team: str = None):
         await ctx.send("Bitte gib ein Team an, z. B. `!analyse FC Barcelona`, `!analyse Bayern München` oder `!analyse FC Basel`.")
         return
 
-    async with ctx.typing():
-        data, error = await asyncio.to_thread(fetch_match_data, team)
-        if error:
-            await ctx.send(error)
-            return
+    status_msg = await ctx.send(f"🔍 Suche Spiel- & Quoten-Daten für **{team}**...")
+    data, error = await asyncio.to_thread(fetch_match_data, team)
+    if error:
+        await status_msg.edit(content=error)
+        return
 
-        analysis_text, bets_text, goal_players_text, assist_players_text = await asyncio.to_thread(generate_ai_analysis, data)
+    await status_msg.edit(content=f"🧠 Erstelle Sporttip-Profi-Analyse für **{data['match']}**...")
+    analysis_text, bets_text, goal_players_text, assist_players_text = await asyncio.to_thread(generate_ai_analysis, data)
 
-        odds = data["best_odds"]
-        odds_str = (
-            f"1: **{odds['1']}** | X: **{odds['X']}** | 2: **{odds['2']}**"
-            if odds["1"] > 0 else "Noch keine 1X2-Quoten"
-        )
+    odds = data["best_odds"]
+    odds_str = (
+        f"1: **{odds['1']}** | X: **{odds['X']}** | 2: **{odds['2']}**"
+        if odds["1"] > 0 else "Noch keine 1X2-Quoten"
+    )
 
-        tot = data["totals_odds"]
-        totals_str = (
-            f"Over {tot['line']}: **{tot['over']}** | Under {tot['line']}: **{tot['under']}**"
-            if tot["over"] > 0 else "Noch keine Tore-Quoten"
-        )
+    tot = data["totals_odds"]
+    totals_str = (
+        f"Over {tot['line']}: **{tot['over']}** | Under {tot['line']}: **{tot['under']}**"
+        if tot["over"] > 0 else "Noch keine Tore-Quoten"
+    )
 
-        embed = discord.Embed(
-            title=f"🧠 Profi-Kritik & Analyse: {data['match']}",
-            description=analysis_text[:2300],
-            color=discord.Color.green()
-        )
-        embed.add_field(name="🏆 Wettbewerb", value=data["league"], inline=True)
-        embed.add_field(name="🕒 Anstoss (CH)", value=data["kickoff"], inline=True)
-        embed.add_field(name="💰 Markt-Quoten (Endergebnis 1/X/2)", value=odds_str, inline=False)
-        embed.add_field(name="⚽ Over/Under Tore-Quoten", value=totals_str, inline=False)
-        embed.add_field(
-            name="🎯 Beste Sporttip-Märkte (Was wetten, Erklärung & Wieso?)",
-            value=safe_field_text(bets_text, 950),
-            inline=False
-        )
-        embed.add_field(
-            name="⚽ Sporttip: Spieler erzielt ein Tor (Top 3 + Sicherheit)",
-            value=safe_field_text(goal_players_text, 950),
-            inline=False
-        )
-        embed.add_field(
-            name="👟 Sporttip: Spieler Torvorlagen (Top 3 + Sicherheit)",
-            value=safe_field_text(assist_players_text, 950),
-            inline=False
-        )
-        embed.set_footer(text="Sporttip (Swisslos) Deutsch • Nur Männer-Profi-Spiele • !begriffe für Infos")
-        await ctx.send(embed=embed)
+    embed = discord.Embed(
+        title=f"🧠 Profi-Kritik & Analyse: {data['match']}",
+        description=analysis_text[:2300],
+        color=discord.Color.green()
+    )
+    embed.add_field(name="🏆 Wettbewerb", value=data["league"], inline=True)
+    embed.add_field(name="🕒 Anstoss (CH)", value=data["kickoff"], inline=True)
+    embed.add_field(name="💰 Markt-Quoten (Endergebnis 1/X/2)", value=odds_str, inline=False)
+    embed.add_field(name="⚽ Over/Under Tore-Quoten", value=totals_str, inline=False)
+    embed.add_field(
+        name="🎯 Beste Sporttip-Märkte (Was wetten, Erklärung & Wieso?)",
+        value=safe_field_text(bets_text, 950),
+        inline=False
+    )
+    embed.add_field(
+        name="⚽ Sporttip: Spieler erzielt ein Tor (Top 3 + Sicherheit)",
+        value=safe_field_text(goal_players_text, 950),
+        inline=False
+    )
+    embed.add_field(
+        name="👟 Sporttip: Spieler Torvorlagen (Top 3 + Sicherheit)",
+        value=safe_field_text(assist_players_text, 950),
+        inline=False
+    )
+    embed.set_footer(text="Sporttip (Swisslos) Deutsch • Nur Männer-Profi-Spiele • !begriffe für Infos")
+    await status_msg.edit(content=None, embed=embed)
 
 
 @bot.command()
@@ -1552,59 +1593,62 @@ async def kombi(ctx, *, query: str = None):
         await ctx.send("Eine Kombi braucht mindestens **2** Spiele, z. B. `!kombi 4 21 uhr` oder `!kombi 9 champions league`.")
         return
 
-    async with ctx.typing():
-        result, actual_count = await asyncio.to_thread(
-            build_kombi_ticket, anzahl, league_filter, goals_only, time_filter
+    status_msg = await ctx.send("🎟️ Sammle Spiele, Quoten & baue deine Sporttip-Kombi...")
+    result, actual_count = await asyncio.to_thread(
+        build_kombi_ticket, anzahl, league_filter, goals_only, time_filter
+    )
+    chunks = split_text_chunks(result, 3800)
+    total_pages = len(chunks)
+
+    tags = []
+    if time_filter:
+        tags.append(time_filter["label"])
+    if league_filter:
+        tags.append(league_filter.title())
+    if goals_only:
+        tags.append("Nur Tor-Märkte")
+    scope_label = f" ({' | '.join(tags)})" if tags else ""
+
+    for idx, chunk in enumerate(chunks, start=1):
+        title = f"🎟️ Sporttip {actual_count if actual_count > 0 else anzahl}er-Kombi{scope_label}"
+        if total_pages > 1:
+            title += f" [{idx}/{total_pages}]"
+
+        embed = discord.Embed(
+            title=title,
+            description=chunk,
+            color=discord.Color.gold()
         )
-        chunks = split_text_chunks(result, 3800)
-        total_pages = len(chunks)
+        if idx == total_pages:
+            embed.set_footer(text="Nur Männer-Spiele • Gesamtquote ist ein Richtwert • Schreib !begriffe für Infos")
 
-        tags = []
-        if time_filter:
-            tags.append(time_filter["label"])
-        if league_filter:
-            tags.append(league_filter.title())
-        if goals_only:
-            tags.append("Nur Tor-Märkte")
-        scope_label = f" ({' | '.join(tags)})" if tags else ""
-
-        for idx, chunk in enumerate(chunks, start=1):
-            title = f"🎟️ Sporttip {actual_count if actual_count > 0 else anzahl}er-Kombi{scope_label}"
-            if total_pages > 1:
-                title += f" [{idx}/{total_pages}]"
-
-            embed = discord.Embed(
-                title=title,
-                description=chunk,
-                color=discord.Color.gold()
-            )
-            if idx == total_pages:
-                embed.set_footer(text="Nur Männer-Spiele • Gesamtquote ist ein Richtwert • Schreib !begriffe für Infos")
+        if idx == 1:
+            await status_msg.edit(content=None, embed=embed)
+        else:
             await ctx.send(embed=embed)
 
 
 @bot.command()
 async def value(ctx):
-    async with ctx.typing():
-        result = await asyncio.to_thread(scan_sharp_money)
-        embed = discord.Embed(
-            title="🔥 Sharp-Money & Value-Scanner (Pinnacle vs. Markt)",
-            description=result[:3800],
-            color=discord.Color.red()
-        )
-        embed.set_footer(text="Nur bevorstehende Männer-Spiele • Vergleicht Profi-Quoten (Pinnacle) mit dem Markt")
-        await ctx.send(embed=embed)
+    status_msg = await ctx.send("🔥 Scanne Quoten (Pinnacle vs. Markt) nach Value-Spots...")
+    result = await asyncio.to_thread(scan_sharp_money)
+    embed = discord.Embed(
+        title="🔥 Sharp-Money & Value-Scanner (Pinnacle vs. Markt)",
+        description=result[:3800],
+        color=discord.Color.red()
+    )
+    embed.set_footer(text="Nur bevorstehende Männer-Spiele • Vergleicht Profi-Quoten (Pinnacle) mit dem Markt")
+    await status_msg.edit(content=None, embed=embed)
 
 
-class HealthCheckHandler(BaseHTTPRequestHandler):
-    def do_GET(self):
-        self.send_response(200)
-        self.end_headers()
-        self.wfile.write(b"Sporttip-Bot ist 24/7 online!")
+def start_web_server():
+    port = int(os.environ.get("PORT", 10000))
+    app = create_app(sys.modules[__name__])
+    uvicorn.run(app, host="0.0.0.0", port=port, log_level="warning")
 
-    def log_message(self, format, *args):
-        pass
 
+threading.Thread(target=start_web_server, daemon=True).start()
+bot.run(DISCORD_TOKEN)
 
 def start_keep_alive_server():
     port = int(os.environ.get("PORT", 10000))
