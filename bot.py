@@ -41,7 +41,7 @@ intents.message_content = True
 bot = commands.Bot(command_prefix="!", intents=intents, help_command=None)
 
 ESPN_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
-ESPN_STANDINGS_BASE = "https://site.api.espn.com/apis/v2/sports/soccer"
+ESPN_STANDINGS_BASE = "https://site.api.espn.com/apis/site/v2/sports/soccer"
 
 # Persistent HTTP Session mit Connection Pooling
 HTTP_SESSION = requests.Session()
@@ -669,8 +669,6 @@ def cached_get(url: str, headers: dict = None, params: dict = None, ttl: int = C
         if now - ts < ttl:
             return data
 
-    # Wikipedia/Wikimedia verlangt einen eindeutigen Bot-User-Agent (Browser-UAs werden von Server-IPs blockiert).
-    # ESPN bekommt seinen Browser-Header separat in _fetch_espn_scoreboard.
     req_headers = {
         "User-Agent": "Mozilla/5.0 (compatible; SporttipMatchCenter/3.6; +https://bet-analyst-bot-84mc.onrender.com)",
         "Accept": "application/json",
@@ -984,7 +982,6 @@ def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_te
     )
     blocked_words = ("logo", "crest", "badge", "escudo", "wappen", "kit", "jersey", "flag", "map", ".svg")
 
-    # Stufe 1: Stadion-Artikel direkt per Titel abfragen (zuverlässigster Weg)
     if not image_url:
         direct_titles = []
         for cand in (final_name, known_st[0] if known_st else ""):
@@ -1022,7 +1019,6 @@ def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_te
             if image_url:
                 break
 
-    # Stufe 2: Breite Wikipedia-Suche als Fallback
     if not image_url:
         search_queries = []
         if final_name and not final_name.startswith("Heimstadion "):
@@ -1070,7 +1066,6 @@ def fetch_stadium_media(venue_name: str, venue_city: str, raw_home: str, home_te
             if image_url:
                 break
 
-    # Stufe 3: Wikimedia Commons Dateisuche (Querformat-Foto des Stadions)
     if not image_url and final_name and not final_name.startswith("Heimstadion "):
         commons = cached_get(
             "https://commons.wikimedia.org/w/api.php",
@@ -1139,7 +1134,6 @@ def _parse_espn_events_list(events: list, default_slug: str = "", league_lookup:
         league_obj = ev.get("league") or comp.get("league") or {}
         slug = league_obj.get("slug") or default_slug
 
-        # Falls slug bei soccer/all fehlt, aus UID extrahieren (z.B. s:600~l:2310~e:...)
         if (not slug or slug == "all") and comp.get("uid"):
             m_uid = re.search(r"~l:(\d+)", str(comp.get("uid")))
             if m_uid and m_uid.group(1) in league_lookup:
@@ -1395,7 +1389,7 @@ def fetch_odds_for_sport(sport_key: str, markets: str = "h2h,totals") -> list:
 
     if not isinstance(res, list):
         return []
-    now_ts = int(time.time()) + 120
+    now_ts = int(time.time()) + 60
     return [g for g in res if parse_iso_timestamp(g.get("commence_time", "")) > now_ts]
 
 
@@ -1432,7 +1426,7 @@ def _fetch_mens_games_from_odds_api() -> list[dict]:
             continue
 
         ts = parse_iso_timestamp(og.get("commence_time", ""))
-        if ts <= int(time.time()) + 120:
+        if ts <= int(time.time()) + 60:
             continue
 
         de_league = ODDS_SPORT_TITLE_DE.get(s_key, s_title)
@@ -1534,9 +1528,9 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
         )
 
         started = time.time()
-        stats = {}  # Quelle -> [geladen, passend zum Tag]
+        stats = {}
         tasks = {}
-        with ThreadPoolExecutor(max_workers=6) as executor:
+        with ThreadPoolExecutor(max_workers=3) as executor:
             for offset in query_offsets:
                 dt = now_swiss + timedelta(days=offset)
                 d_espn = dt.strftime("%Y%m%d")
@@ -1568,10 +1562,8 @@ def get_upcoming_matches_for_days(days_offsets: list[int]) -> list[dict]:
                 add_game(g)
 
         summary = " | ".join(f"{k}: {v[0]} geladen / {v[1]} passend" for k, v in stats.items())
-        print(f"[Match-Fetch] Tage {sorted(target_dates)} in {time.time() - started:.1f}s → {summary} → {len(combined)} Spiele total")
+        print(f"[Match-Fetch] Tage {sorted(target_dates)} in {time.time() - started:.1f}s -> {summary} -> {len(combined)} Spiele total")
 
-    # Nur die gewünschten Tage laden (kein automatisches Auffüllen mit morgen,
-    # sonst landen Spiele von morgen im Reiter "Heute")
     load_for_offsets(days_offsets)
     if not combined:
         print(f"[Match-Fetch] Keine Spiele für Tage {days_offsets} gefunden – siehe [HTTP ...]-Zeilen oben.")
@@ -2285,6 +2277,47 @@ Liste die Top-Spots auf mit:
 - **Spiel & auf wen tippen (Sporttip: Endergebnis / 2-Weg):** (z. B. Sieg Team X oder Unentschieden)
 - **Quoten-Vergleich:** Sharp-Quote vs. Markt-Quote + **Value-Vorteil (+X%)**
 - **Kritiker-Check:** 1 kurzer Satz, warum diese Quotenbewegung echtes Profi-Interesse zeigt.
+"""
+    return run_gemini(prompt)
+
+
+def generate_sporttip_alternatives(team_query: str, avoid_habit: str = "") -> str:
+    """Erstellt frische Sporttip-Tipps abseits gewohnter Muster inklusive Einsatzrahmen (CHF 1-10)."""
+    data, error = fetch_match_data(team_query)
+    if error:
+        return error
+
+    habit_note = (
+        f"Der Nutzer merkt an, dass er oft auf folgendes Muster tippt und davon wegkommen möchte: «{avoid_habit}». "
+        "Vermeide genau diese Routine-Wette und zeige bessere, durchdachte Alternativen."
+        if avoid_habit and avoid_habit.strip() else
+        "Der Nutzer möchte aus gewohnten Mustern ausbrechen und gezieltere Sporttip-Märkte prüfen."
+    )
+
+    prompt = f"""
+Du bist ein kritischer Sportwetten-Analyst für **Sporttip (Swisslos, Deutschschweiz)**.
+{habit_note}
+
+Spiel: {data['match']} ({data['league']})
+Anstoss: {data['kickoff']}
+Heim-Bilanz/Tabelle: {data['home_table']} | Form: {data['home_form']}
+Auswärts-Bilanz/Tabelle: {data['away_table']} | Form: {data['away_form']}
+Quoten (1/X/2): {data['best_odds']} | Tore: {data['totals_odds']}
+
+Erstelle **3 verschiedene Sporttip-Vorschläge** zum Nachbauen (nur echte Sporttip-Märkte wie Endergebnis, 2up, Doppelte Chance, 2-Weg, Over/Under Tore, Beide Teams treffen, Spieler erzielt ein Tor / Torvorlagen – keine Eckbälle, keine Karten).
+Gib für jeden Tipp einen verantwortungsvollen Einsatz-Vorschlag zwischen **CHF 1.– und CHF 10.–** an.
+
+Format:
+**1. [Sporttip-Markt]: [Konkreter Tipp]** *(Empfohlener Einsatz: CHF X.–)*
+• **Nachbau-Hinweis:** [Warum dieser Tipp eine sinnvolle Alternative ist und worauf man beim Schein achten sollte]
+
+**2. [Sporttip-Markt]: [Konkreter Tipp]** *(Empfohlener Einsatz: CHF X.–)*
+• **Nachbau-Hinweis:** [Kurze Begründung]
+
+**3. [Sporttip-Markt]: [Konkreter Tipp]** *(Empfohlener Einsatz: CHF X.–)*
+• **Nachbau-Hinweis:** [Kurze Begründung]
+
+**Kurz-Check zum Nachbauen:** [1 knapper Satz zu Gesamtrisiko und Einsatzdisziplin]
 """
     return run_gemini(prompt)
 

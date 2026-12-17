@@ -100,6 +100,14 @@ def create_app(engine) -> FastAPI:
         result = await asyncio.to_thread(engine.scan_sharp_money)
         return {"result": result}
 
+    @app.get("/api/sporttip-check")
+    async def api_sporttip_check(
+        team: str = Query(...),
+        avoid: str = Query(""),
+    ):
+        result = await asyncio.to_thread(engine.generate_sporttip_alternatives, team, avoid)
+        return {"result": result}
+
     return app
 
 
@@ -1049,9 +1057,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <polygon points="-40,560 120,390 250,455 410,335 580,430 740,310 910,415 1080,295 1260,395 1480,325 1480,900 -40,900" fill="url(#farRidge)"/>
 
       <!-- Matterhorn Hauptmassiv (links-zentral) & Jungfrau-Grat (rechts) -->
-      <!-- Schattenseite -->
       <polygon points="140,640 315,435 435,205 470,222 595,465 760,360 955,235 1130,385 1310,275 1480,420 1480,900 140,900" fill="url(#matterhornShadow)"/>
-      <!-- Schneebedeckte Ostflanke (Lichtseite) -->
       <polygon points="435,205 472,222 595,465 520,520 452,415 435,205" fill="url(#matterhornSun)"/>
       <polygon points="955,235 1035,345 975,430 925,355" fill="url(#matterhornSun)" opacity="0.65"/>
       <polygon points="1310,275 1390,375 1330,455 1280,380" fill="url(#matterhornSun)" opacity="0.58"/>
@@ -1107,6 +1113,10 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <button class="tab-btn" onclick="switchTab('value', this)">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
         Quoten-Value
+      </button>
+      <button class="tab-btn" onclick="switchTab('sporttip', this)">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/><polyline points="15 3 21 3 21 9"/><line x1="10" y1="14" x2="21" y2="3"/></svg>
+        Sporttip-Abgleich
       </button>
       <button class="tab-btn" onclick="switchTab('merkzettel', this)">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/></svg>
@@ -1195,7 +1205,40 @@ HTML_PAGE = r"""<!DOCTYPE html>
       </div>
     </section>
 
-    <!-- TAB 4: MERKZETTEL -->
+    <!-- TAB 4: SPORTTIP-ABGLEICH -->
+    <section id="tab-sporttip" class="panel">
+      <div class="result-box" style="margin-top:0;">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
+          <div>
+            <h2 style="font-size:1.08rem;">Sporttip-Analyse &amp; Nachbau-Vorschläge</h2>
+            <p style="color:var(--muted); font-size:0.86rem;">
+              Öffne Sporttip parallel, lass ein Spiel analysieren und erhalte abwechslungsreiche Tipps (CHF 1.– bis CHF 10.–) zum Nachbauen.
+            </p>
+          </div>
+          <a class="btn btn-secondary btn-sm" href="https://www.sporttip.ch" target="_blank" rel="noopener noreferrer" style="text-decoration:none;">
+            Sporttip öffnen &rarr;
+          </a>
+        </div>
+
+        <div class="filter-bar" style="margin-bottom:14px;">
+          <div>
+            <label>Team oder Spiel</label>
+            <input type="text" id="stTeamInput" placeholder="z. B. FC Basel, Arsenal..." />
+          </div>
+          <div>
+            <label>Bisherige Routine vermeiden (optional)</label>
+            <input type="text" id="stAvoidInput" placeholder="z. B. immer Heimsieg oder Over 2.5" />
+          </div>
+          <div style="display:flex; align-items:flex-end;">
+            <button class="btn" style="width:100%;" onclick="runSporttipCheck()">Tipps zum Nachbauen erstellen</button>
+          </div>
+        </div>
+
+        <div id="sporttipResult"></div>
+      </div>
+    </section>
+
+    <!-- TAB 5: MERKZETTEL -->
     <section id="tab-merkzettel" class="panel">
       <div class="result-box" style="margin-top:0;">
         <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-bottom:14px;">
@@ -1631,6 +1674,28 @@ HTML_PAGE = r"""<!DOCTYPE html>
         `;
       } catch (e) {
         box.innerHTML = '<div class="loader">Fehler beim Quotenvergleich.</div>';
+      }
+    }
+
+    async function runSporttipCheck() {
+      const team = document.getElementById("stTeamInput").value.trim();
+      const avoid = document.getElementById("stAvoidInput").value.trim();
+      const box = document.getElementById("sporttipResult");
+      if (!team) {
+        box.innerHTML = '<div class="loader">Bitte zuerst ein Team oder Spiel eingeben.</div>';
+        return;
+      }
+      box.innerHTML = '<div class="loader">Analysiere Partie und erstelle neue Sporttip-Vorschläge...</div>';
+      try {
+        const res = await fetch(`/api/sporttip-check?team=${encodeURIComponent(team)}&avoid=${encodeURIComponent(avoid)}`);
+        const json = await res.json();
+        box.innerHTML = `
+          <div class="glass-section" style="margin-top:14px;">
+            <div class="formatted-text">${formatRichText(json.result)}</div>
+          </div>
+        `;
+      } catch (e) {
+        box.innerHTML = '<div class="loader">Fehler beim Erstellen der Sporttip-Vorschläge.</div>';
       }
     }
 
